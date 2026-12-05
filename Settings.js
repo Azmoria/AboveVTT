@@ -2234,6 +2234,9 @@ async function export_import_scenes_folder_context(folderId){
 			}
 			tokensObject[tokenId] = scene.data.tokens[token];		
 		}
+		if(window.JOURNAL.notes[scene.data.id] != undefined){
+			currentSceneData.notes[scene.data.id] = window.JOURNAL.notes[scene.data.id];
+		}
 		currentSceneData.tokens = tokensObject;
 		if(DataFile[scene.data.uuid] != undefined){
 			DataFile[scene.data.uuid.replace(/^.*?(\/.*)/gi, `v${version}$1`)] = currentSceneData;
