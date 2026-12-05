@@ -264,12 +264,25 @@ class JournalManager{
 		});
 
 		Promise.all([loadJournalPromise, loadChaptersPromise, loadStatBlocksPromise]).then(() => {
+			
+			// The following through this.persist is to update issues between 1.60 and 1.61 where note text was causing syntax errors
+			const notes = this.notes;
+			for(let noteId in notes){
+				const text = notes[noteId].text;
+				if(!text)
+					continue;
+				notes[noteId].text = basic_sanitize_html(text);
+			}
+			this.persist();
+
 			if(is_abovevtt_page()){
 				this.build_journal();
+				this.restore_popout_notes();
 			}
+
 			if(window.DM && !is_gamelog_popout() && is_abovevtt_page()){
 				// also sync the journal
-				window.JOURNAL?.sync();
+				this.sync();
 			}
 		});
 	}
@@ -1135,6 +1148,8 @@ class JournalManager{
 					} catch (error) {
 						console.error("Failed to import from AVTT File Picker selection", error);
 						alert(error?.message || "Failed to import selection from AVTT. See console for details.");
+					} finally {
+						$('body>.import-loading-indicator').remove();
 					}
 				});
 				avttFilePickerButton.addClass('token-row-button');
@@ -1457,6 +1472,7 @@ class JournalManager{
 			chapterImport.append($(`<option value='/magic-items'>Magic Items</option>`));
 			chapterImport.append($(`<option value='/feats'>Feats</option>`));
 			chapterImport.append($(`<option value='/spells'>Spells</option>`));
+			chapterImport.append($(`<option value='/search'>Search</option>`));
 			const sortedSources = window.ddbConfigJson.sources.sort((a, b) => a.description.localeCompare(b.description, 'en'));
 			for(let source=0; source<sortedSources.length; source++){
 				const currentSource = sortedSources[source]
@@ -1473,7 +1489,7 @@ class JournalManager{
 				let source = this.value;
 				journalPanel.display_sidebar_loading_indicator('Loading Chapters');
 				try{
-					if (source == '/magic-items' || source == '/feats' || source == '/spells'){
+					if (source == '/magic-items' || source == '/feats' || source == '/spells' || source == '/search'){
 						let new_noteid=uuid();
 						let new_note_title = source.replaceAll(/-/g, ' ')
 												.replaceAll(/\//g, '')
@@ -1939,6 +1955,11 @@ class JournalManager{
 					'mouseout': function(e){
 						clearTimeout(hoverNoteTimer)
 						remove_tooltip(500);
+					},
+					'dblclick': function(e){
+						if(window.JOURNAL.notes[noteId] != undefined){
+							window.JOURNAL.display_note(noteId);
+						}
 					}
 			
 			    });
@@ -3198,6 +3219,9 @@ class JournalManager{
 			body.find('table').each(function(){
 				const table = this;
 				const $table = $(table);
+				if(!$table.parent().is('.table-overflow-wrapper')){
+					$table.wrap('<div class="table-overflow-wrapper"></div>');
+				}
 				let button = $table.next('.avtt-tinymce-add-row');
 				if(button.length === 0){
 					button = $(`<div class="avtt-tinymce-add-row" contenteditable="false" data-mce-bogus="all">+</div>`);
@@ -3208,6 +3232,7 @@ class JournalManager{
 					observeTableResize(table, button[0]);
 					$table.data('avttRowButtonObserved', true);
 				}
+
 			});
 		};
 		editor.on('init SetContent NodeChange Undo Redo', syncAddRowButtons);
@@ -3444,7 +3469,7 @@ class JournalManager{
 			$(ownerDocument).off('keydown.pcTemplateTabKey').on('keydown.pcTemplateTabKey', pcTemplateTabKey);
 		}
 		const tokenId = options.tokenId;
-		const downloadToken = options.downloadToken;
+		const downloadToken = options.downloadToken ?? (ownerDocument !== document ? (window.TOKEN_OBJECTS[tokenId] || window.all_token_objects?.[tokenId]) : undefined);
 		const uploadId = options.uploadId ?? (tokenId ?? id);
 		const getCurrentNoteText = () => self.getDisplayedNoteText(container, initialNoteText);
 		const persistCurrentNoteText = (persistOptions) => {
@@ -3696,12 +3721,25 @@ class JournalManager{
 			self.updateEquipmentWeightTotals(getCurrentNoteText());
 		});
 
-		if(options.showControls !== true)
+		const popoutControls = ownerDocument !== document;
+		if(options.showControls !== true && !popoutControls)
 			return;
 		const titleBar = container.find('.title_bar').first();
-		const controlContainer = options.controlContainer ? $(options.controlContainer) : (titleBar.length > 0 ? titleBar : container);
+		let controlContainer = options.controlContainer ? $(options.controlContainer) : (titleBar.length > 0 ? titleBar : container);
+		if(popoutControls){
+			const currentNoteText = getCurrentNoteText();
+			let toolbar = currentNoteText.children('.avtt-statblock-buffs').first();
+			if(toolbar.length === 0){
+				toolbar = $('<div class="avtt-statblock-buffs"></div>');
+				currentNoteText.prepend(toolbar);
+			}
+			toolbar.addClass('avtt-popout-stat-toolbar');
+			toolbar.find('.avtt-popout-stat-controls').remove();
+			controlContainer = $('<div class="avtt-popout-stat-controls" contenteditable="false"></div>');
+			toolbar.append(controlContainer);
+		}
 		controlContainer.find('.lockStatButton, .download_button, .upload_button').remove();
-		const absoluteControls = titleBar.length === 0;
+		const absoluteControls = titleBar.length === 0 && !popoutControls;
 		const controlStyle = absoluteControls ? "cursor: pointer; position: absolute; top: 3px; width: 20px; height: 20px; color: #ddd;" : "cursor: pointer; position: relative; display:inline-block; color: #ddd;";
 		const spanStyle = absoluteControls ? "font-size:20px;" : "font-size: 20px; position: relative; top: 4px;";
 		const lockStatButton = $(`<div class='lockStatButton' style="${controlStyle}${absoluteControls ? 'left: 2px;' : ''}">
@@ -3736,7 +3774,7 @@ class JournalManager{
 		uploadStat.find('input[type="file"]').change(function(e) {
 			import_pc_template_html(e.target.files, getCurrentNoteText(), id, tokenId);
 		});
-		if(titleBar.length > 0){
+		if(titleBar.length > 0 && !popoutControls){
 			container.find('.title_bar_text').css('display', 'inline-block');
 			titleBar.prepend(lockStatButton, downloadStat, uploadStat);
 			titleBar.css({
@@ -3752,6 +3790,7 @@ class JournalManager{
 		note_container.find('.popout-button').off('click.popout').on('click.popout', function(event){
 			const windowName = self.getNotePopoutName(id);
 			popoutWindow(windowName, note_container.find(`div.note[data-id='${id}']`), note_container.width(), note_container.height());
+			self.store_popout_note(windowName, id);
 			const popoutBody = $(childWindows[windowName].document).find('body');
 			const popoutNote = popoutBody.find(`div.note[data-id='${id}']`);
 			const popoutNoteText = popoutNote.find('.note-text').first();
@@ -3759,7 +3798,46 @@ class JournalManager{
 			self.injectDisplayedNoteRollControls(id, popoutNoteText, popoutBody);
 			popoutBody.css('overflow', 'auto');
 			$(event.currentTarget).closest('.resize_drag_window').hide();
+
 		})
+	}
+	store_popout_note(windowName, noteId){
+		if(!windowName || !noteId)
+			return;
+		const currentPopouts = JSON.parse(localStorage.getItem('avtt_popout_notes')) || {};
+		currentPopouts[windowName] = noteId;
+		localStorage.setItem('avtt_popout_notes', JSON.stringify(currentPopouts));
+	}
+	restore_popout_notes(){
+		const currentPopouts = JSON.parse(localStorage.getItem('avtt_popout_notes')) || {};
+		for(const windowName in currentPopouts){
+			const noteId = currentPopouts[windowName];
+			if(!this.notes[noteId]){
+				this.clear_popout_note(windowName);
+				continue;
+			}
+			const popoutWindow = window.open('', windowName);
+			if(!popoutWindow || popoutWindow.closed){
+				this.clear_popout_note(windowName);
+				continue;
+			}
+			const popoutNote = $(popoutWindow.document).find(`div.note[data-id='${noteId}']`);
+			if(popoutWindow.document.title !== windowName && popoutNote.length === 0){
+				popoutWindow.close();
+				this.clear_popout_note(windowName);
+				continue;
+			}
+			window.childWindows[windowName] = popoutWindow;
+			popoutWindow.onbeforeunload = function(){
+				closePopout(windowName);
+			};
+			this.updateNotePopout(noteId);
+		}
+	}
+	clear_popout_note(windowName){
+		const currentPopouts = JSON.parse(localStorage.getItem('avtt_popout_notes')) || {};
+		delete currentPopouts[windowName];
+		localStorage.setItem('avtt_popout_notes', JSON.stringify(currentPopouts));
 	}
 	findNotePopoutWindow(id){
 		for(const name in childWindows){
@@ -4140,18 +4218,21 @@ class JournalManager{
 	injectDisplayedNoteRollControls(id, note_text, note_container){
 		const titleBar = $(note_container).find('.title_bar').first();
 		const noteText = $(note_text);
+		const popoutStatControls = noteText.find('.avtt-popout-stat-controls').detach();
 		titleBar.find('.avtt-note-roll-controls').remove();
-		noteText.children('.avtt-note-roll-controls').remove();
+		noteText.children('.avtt-note-roll-controls, .avtt-popout-stat-toolbar').remove();
 		noteText.children('.avtt-note-roll-buff-pins').remove();
 		if(noteText.find('.dnd-sheet').length === 0 || typeof build_buff_dropdown !== 'function')
 			return;
 
 		const dropdown = build_buff_dropdown({type: 'note', noteId: id}, true);
 		const rollSettings = typeof build_note_roll_settings === 'function' ? build_note_roll_settings(id) : undefined;
-		if(!dropdown && !rollSettings)
+		if(!dropdown && !rollSettings && popoutStatControls.length === 0)
 			return;
 
-		const controls = $(`<div class="avtt-note-roll-controls${titleBar.length === 0 ? ' avtt-statblock-buffs' : ''}"></div>`).append(dropdown, rollSettings);
+		const controls = $(`<div class="avtt-note-roll-controls${titleBar.length === 0 ? ' avtt-statblock-buffs' : ''}"></div>`)
+			.toggleClass('avtt-popout-stat-toolbar', popoutStatControls.length > 0)
+			.append(dropdown, rollSettings, popoutStatControls);
 		const uploadButton = titleBar.find('.upload_button').first();
 		if(uploadButton.length > 0)
 			uploadButton.after(controls);
@@ -4160,12 +4241,12 @@ class JournalManager{
 		else
 			noteText.prepend(controls);
 
-		const pinDisplay = $('<div class="avtt-note-roll-buff-pins"></div>').append(dropdown.find('.avttBuffSheetPins').detach());
+		const pinDisplay = $('<div class="avtt-note-roll-buff-pins"></div>').append($(dropdown).find('.avttBuffSheetPins').detach());
 		if(titleBar.length > 0)
 			noteText.prepend(pinDisplay);
 		else
 			controls.after(pinDisplay);
-		const dropdownEntry = window.avttBuffDropdowns?.find(entry => entry.id === dropdown.attr('id'));
+		const dropdownEntry = window.avttBuffDropdowns?.find(entry => entry.id === $(dropdown).attr('id'));
 		if(dropdownEntry)
 			dropdownEntry.pinContainer = pinDisplay;
 	}
@@ -4258,6 +4339,10 @@ class JournalManager{
 						}
 					}
 					$self.attr('data-tooltip-href', url);
+					if(['armor', 'weapons', 'adventuring-gear'].includes(typeClass)){
+						const newHref = $self.attr('href').replace(/\/(adventuring-gear|armor|weapons)\//gi, `/equipment/`).replaceAll(/[()]/gi, ''); 
+						$self.attr('href', newHref);
+					}
 					if(isRitual && $self.find('.ritual-icon-svg').length==0){
 						const ritualIcon = $(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12.17 14.83" class="ritual-icon-svg"><path fill="var(--font-color, #111)" d="M3,0H1.22A1.23,1.23,0,0,0,0,1.24V13.6a1.23,1.23,0,0,0,1.22,1.24H11.41a.77.77,0,0,0,.76-.77c0-.43-.34-1-.76-1H2.13c-.33,0-.61,0-.61-.34s.27-1,.61-1H11a1.23,1.23,0,0,0,1.22-1.24V1.24A1.23,1.23,0,0,0,11,0H3.08"></path><path fill="var(--background-color, #FFF)" d="M4.35,2.23A11.66,11.66,0,0,1,6.2,2.09a3.12,3.12,0,0,1,2.08.54A1.7,1.7,0,0,1,8.86,4,1.8,1.8,0,0,1,7.64,5.67v0A1.72,1.72,0,0,1,8.58,7a13.32,13.32,0,0,0,.53,1.88H7.84a9.62,9.62,0,0,1-.45-1.59c-.19-.88-.51-1.16-1.21-1.18H5.57V8.88H4.35Zm1.22,3H6.3c.83,0,1.35-.44,1.35-1.11S7.12,3,6.33,3a3.53,3.53,0,0,0-.76.06Z"></path></svg>`);         
 						$self.append(ritualIcon)
@@ -4279,7 +4364,7 @@ class JournalManager{
 		const monsterId = $target.attr('data-monsterid');
 		if (monsterId) {
 			const defaultSize = window.CURRENT_SCENE_DATA.hpps / 1 / window.ZOOM;
-			const tokenIcon = $(`<span class="material-symbols-outlined" style="user-select: none;display: inline-block;cursor: pointer;font-size: 91%;margin-left: 1px;padding-bottom: 3px;vertical-align: middle;">person_add</span>`)
+			const tokenIcon = $(`<span class="material-symbols-outlined add-monster" style="user-select: none;display: inline-block;cursor: pointer;font-size: 91%;margin-left: 1px;padding-bottom: 3px;vertical-align: middle;">person_add</span>`)
 			$target.after(tokenIcon);
 			let tokenImgSrc;
 			tokenIcon.off('pointerup.droptoken').on('pointerup.droptoken',function(event){
@@ -4772,7 +4857,7 @@ class JournalManager{
 
 		let pastedButtons = target.find('.avtt-roll-button, [data-rolltype="recharge"], .integrated-dice__container, span[data-dicenotation]');
     	target.find('>style:first-of-type, >style#contentStyles').remove();
-		
+		target.find('.custom-stat.custom-image:not(:has(img))').remove();
 		for(let i=0; i<pastedButtons.length; i++){
 			$(pastedButtons[i]).replaceWith($(pastedButtons[i]).text());
 		}
@@ -5377,9 +5462,10 @@ class JournalManager{
     }
 	getCustomCR(statBlock){
 		if(statBlock == undefined) return 0;
-       
+		
 		statBlock.find('style').remove();
-		statBlock=statBlock[0].innerHTML;
+		statBlock = statBlock[0].innerHTML;
+		statBlock = `<div>${statBlock}</div>`;
 		let crText = $(statBlock).find('.custom-challenge-rating.custom-stat').text();
 		if(crText == '' || crText == undefined){
 			let searchText = statBlock.replaceAll('mon-stat-block-2024', '').replaceAll(/\&nbsp\;/g,' ')
@@ -6990,7 +7076,7 @@ class JournalManager{
 			}
 		`
 	}
-	edit_note(id, statBlock = false){
+	edit_note(id, statBlock = false, {listItem, customization} = {}) {
 		$(`.ui-dialog:not(.resize_drag_window) div.note[data-id='${id}']`)?.dialog("close");
 		$(`.resize_drag_window[id="${id}"]`).remove();
 		this.close_all_notes();
@@ -7112,7 +7198,9 @@ class JournalManager{
 			      { title: 'HP Roll', inline: 'b', classes: 'custom-hp-roll custom-stat' },
 			      { title: 'Initiative', inline: 'b', classes: 'custom-initiative custom-stat' },
 			      { title: 'CR', inline: 'b', classes: 'custom-challenge-rating custom-stat' },
-			      { title: 'Custom PC Sheet Link', inline: 'b', classes: 'custom-pc-sheet custom-stat' },
+			      { title: 'Name', inline: 'b', classes: 'custom-name custom-stat'},
+				  { title: 'Default Image', inline: 'b', classes: 'custom-image custom-stat'},
+				  { title: 'Custom PC Sheet Link', inline: 'b', classes: 'custom-pc-sheet custom-stat' },
 			      { title: 'AboveVTT Slash Command Roll Button', inline: 'span', classes: 'abovevtt-slash-command-journal custom-stat' }
 			   	]}
 			],
@@ -9644,6 +9732,8 @@ class JournalManager{
 									} catch (error) {
 										console.error("Failed to import from AVTT File Picker selection", error);
 										alert(error?.message || "Failed to import selection from AVTT. See console for details.");
+									} finally {
+										$('body>.import-loading-indicator').remove();
 									}
 								}, undefined,
 								async function (files) {
@@ -9656,6 +9746,8 @@ class JournalManager{
 									catch (error) {
 										console.error("Failed to import from AVTT File Picker selection", error);
 										alert(error?.message || "Failed to import selection from AVTT. See console for details.");
+									} finally {
+										$('body>.import-loading-indicator').remove();
 									}
 								});
 							},
@@ -9747,6 +9839,8 @@ class JournalManager{
 							} catch (error) {
 								console.error("Failed to import from AVTT File Picker selection", error);
 								alert(error?.message || "Failed to import selection from AVTT. See console for details.");
+							} finally {
+								$('body>.import-loading-indicator').remove();
 							}
 						}, undefined,
 							async function (files) {
@@ -9759,6 +9853,8 @@ class JournalManager{
 								catch (error) {
 									console.error("Failed to import from AVTT File Picker selection", error);
 									alert(error?.message || "Failed to import selection from AVTT. See console for details.");
+								} finally {
+									$('body>.import-loading-indicator').remove();
 								}
 							});
 						},
@@ -9865,6 +9961,29 @@ class JournalManager{
 				let html = parser.parseFromString(tinymce.activeEditor.getContent(), 'text/html');
 				const body = $(html).find('body')// we do this to get rid of style tags used in templates that aren't needed to be stored - it was causing notes to be too large from message size limits
 				const avttImages = body.find('img[data-src*="above-bucket-not-a-url"]');
+				const customStatName = body.find('.custom-stat.custom-name');
+				const customStatImage = body.find('.custom-stat.custom-image');
+				if(listItem !== undefined && customization !== undefined && (customStatName.length > 0 || customStatImage.length > 0)){
+					if(customStatName.length > 0 && (listItem.type == ItemType.PC || listItem.type == ItemType.MyToken)){
+						const newName = customStatName.text();
+						customization.tokenOptions.name = newName;
+						listItem.name = newName;
+					} 
+					if(customStatImage.length > 0){
+						const image = customStatImage.find('img');
+						let newImageSrc = '';
+						if(image.length > 0){
+							newImageSrc = image.attr('src');
+						} else{
+							newImageSrc = customStatImage.text();
+						}
+						window.currentAddImageUrl(newImageSrc);
+						customization.tokenOptions.defaultImage = newImageSrc;
+						listItem.image = newImageSrc;
+					}
+					persist_token_customization(customization);
+					redraw_token_list($('[name="token-search"]').val() ?? '');
+				}
 				avttImages.attr('src', '');
 				avttImages.attr('href', '');
 				self.notes[note_id].text = basic_sanitize_html(body.html()); 
@@ -9929,14 +10048,15 @@ function init_journal(gameid){
 	window.JOURNAL=new JournalManager(gameid);	
 	
 }
-
+ 
 function render_source_chapter_in_iframe(url) {
 	url = url.replace('https://dndbeyond', 'https://www.dndbeyond');
 	const sourceChapter = url.startsWith('https://www.dndbeyond.com/sources/') || url.startsWith('/sources/');
 	const compendiumChapter = url.startsWith('https://www.dndbeyond.com/compendium/') || url.startsWith('/compendium/');
 	const attachmentChapter = url.startsWith('https://www.dndbeyond.com/attachments/') || url.startsWith('/attachments/');
-	const rulesChapter = url.startsWith('https://www.dndbeyond.com/magic-items') || url.startsWith('https://www.dndbeyond.com/feats') || url.startsWith('https://www.dndbeyond.com/spells')
-	if (typeof url !== "string" ||  (!sourceChapter && !compendiumChapter && !attachmentChapter && !rulesChapter)) {
+	const rulesChapter = url.startsWith('https://www.dndbeyond.com/magic-items') || url.startsWith('https://www.dndbeyond.com/feats') || url.startsWith('https://www.dndbeyond.com/spells');
+	const searchChapter = url.match(/^https:\/\/www.dndbeyond.com(\/[^\/]+)?\/search/gi);
+	if (typeof url !== "string" || (!searchChapter && !sourceChapter && !compendiumChapter && !attachmentChapter && !rulesChapter)) {
 		console.error(`render_source_chapter_in_iframe was given an invalid url`, url);
 		showError(new Error(`Unable to render a DDB chapter. This url does not appear to be a valid DDB chapter ${url}`));
 	}
@@ -9957,7 +10077,6 @@ function render_source_chapter_in_iframe(url) {
 	let iframe = $(`#${iframeId}`);
 	if (iframe.length > 0) {
 
-		// TODO: any clean up tasks before redirecting?
 
 		if (chapterHash) {
 			iframe.attr("data-chapter-hash", chapterHash);
@@ -9995,11 +10114,20 @@ function render_source_chapter_in_iframe(url) {
 		$(event.target).contents().find("body[class*='marketplace']").replaceWith($("<div id='noAccessToContent' style='height: 100%;text-align: center;width: 100%;padding: 10px;font-weight: bold;color: #944;'>You do not have access to this content on DndBeyond.</div>"));
 		const iframeContents = $(event.target).contents();
 
-		iframeContents.find(".site-bar").hide();
+		iframeContents.find("head").append(`
+			<style id='ddbSourceStyles'>
+				#mega-menu-target, 
+				.ad-container, 
+				#site > footer, 
+				.site-bar,
+				[class*="layout_overflowContainer"]>:is(header, footer) {
+					display: none !important;
+				}
+				
+			</style>
+		`)
 
-		iframeContents.find("#mega-menu-target").hide();
-		iframeContents.find(".ad-container").hide();
-		iframeContents.find("#site > footer").hide();
+		
 
 		const hash = $(event.target).attr('data-chapter-hash');
 		if (hash) {
@@ -10012,6 +10140,8 @@ function render_source_chapter_in_iframe(url) {
 			// because we want everything that matches tagName and above
 			// for example, if tagName is H3, we want our boundaryTags to include H3, H2, and H1
 			switch (tagName) {
+				case "H6": boundaryTags.push("H6");
+				case "H5": boundaryTags.push("H5");
 				case "H4": boundaryTags.push("H4");
 				case "H3": boundaryTags.push("H3");
 				case "H2": boundaryTags.push("H2");
@@ -10030,21 +10160,57 @@ function render_source_chapter_in_iframe(url) {
 		}
 
 		setTimeout(()=>{
-
 			
-			if(this.src.includes('dndbeyond.com/sources')){
-				const iframeContentContainer = iframeContents.find('#content.main.content-container>section.primary-content');
-				if(iframeContentContainer.length > 0){
-					add_journal_roll_buttons(iframeContentContainer);
-					window.JOURNAL.add_journal_tooltip_targets(iframeContentContainer);
-					add_stat_block_hover(iframeContentContainer);
-				}
-					
-				iframeContents.find('#content.main.content-container>section.secondary-content .sidebar-menu~.sidebar-menu').remove();
-				window.JOURNAL.block_send_to_buttons(iframeContentContainer);
-				$('.lightbox, .lightboxOverlay').remove(); //if added to main window remove
-				$('.p-article-content>.nav-select ~ .nav-select', iframeContents).remove(); 
+			const iframeContentContainer = iframeContents.find('#content.main.content-container>section.primary-content');
+			if(iframeContentContainer.length > 0){
+				add_journal_roll_buttons(iframeContentContainer);
+				window.JOURNAL.add_journal_tooltip_targets(iframeContentContainer);
+				add_stat_block_hover(iframeContentContainer);
 			}
+			if(this.src.includes('dndbeyond.com/sources')){
+				const urlSrc = this.src;
+				const headers = iframeContents.find(':is(h1, h2, h3, h4, h5, h6)[id]');
+				for(let header of headers){
+					const curr = $(header);
+					const addNote = $('<span class="material-symbols-outlined add-token-note" style="z-index: 1000; position: relative; cursor: pointer;">add_notes</span>');
+					const title = curr.text().trim();
+					const tokenId = uuid();
+					const options = {id: tokenId, name:title};
+					const anchorTag = curr.attr('id');
+					addNote.off('pointerup.droptoken').on('pointerup.droptoken',function(event){
+						let number = null;
+						const startMatch = title.match(/^(?:\p{L}+)?(\d{1,2})\b/u);
+						if (startMatch) {
+							number = startMatch[1];
+						} else{
+							const endMatch = title.match(/(?:\p{L}+)?(\d{1,2})[^\p{L}]*$/u);
+							if (endMatch) {
+								number = endMatch[1];
+							}
+						}
+						
+						const findId = number 
+							? `_AboveVTT_Tokens_Numbers_${number.length>1 ? number : `0${number}`}` 
+							: "_AboveVTT_Tokens_Letters_____Exclamation_Mark";
+						const listItem = window.tokenListItems.find(d=> d.id == findId);
+						window.JOURNAL.notes[tokenId] = {
+							title: title,
+							text: `<p><span class="journal-ddb-section-embed">${urlSrc.split('?')[0]}#${anchorTag}</span></p>`,
+							plain: '',
+							player: true
+						}
+						window.JOURNAL.persist();
+						create_and_place_token(listItem, event.shiftKey, undefined, undefined, undefined, undefined, title, undefined, options);
+					})
+					curr.append(addNote);
+				}
+			}
+			iframeContents.find('#content.main.content-container>section.secondary-content .sidebar-menu~.sidebar-menu').remove();
+			$('.lightbox, .lightboxOverlay').remove(); //if added to main window remove
+			$('.lightbox ~ .lightbox, .lightboxOverlay ~ .lightboxOverlay', iframeContents).remove(); //if doubled up in iframe remove
+			$('.p-article-content>.nav-select ~ .nav-select', iframeContents).remove(); 
+			
+			window.JOURNAL.block_send_to_buttons(iframeContentContainer);
 		}, 2000)
 
 		iframeContents.find("head").append('<link rel="stylesheet" href="https://fonts.googleapis.com/icon?family=Material+Icons"></link>');

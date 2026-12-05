@@ -65,6 +65,506 @@ const charactersPageRegex = /\/characters\/\d+/;
 
 const tabCommunicationChannel = new BroadcastChannel('aboveVttTabCommunication');
 
+window.isDiscordRelayLeader = true;
+const relayedDiscordRollKeys = new Set();
+const relayedDiscordChatKeys = new Set();
+
+function init_discord_relay_lock() {
+  const gameId = (typeof find_game_id === 'function' && find_game_id()) || 'global';
+  const lockName = 'abovevtt_discord_relay_' + gameId;
+  if (navigator?.locks?.request) {
+    navigator.locks.request(lockName, { ifAvailable: true }, async (lock) => {
+      if (lock) {
+        window.isDiscordRelayLeader = true;
+        await new Promise(() => {});
+      } else {
+        // Another tab of this exact game already has the leader lock
+        window.isDiscordRelayLeader = false;
+      }
+    }).catch(() => {
+      window.isDiscordRelayLeader = true;
+    });
+  } else {
+    window.isDiscordRelayLeader = true;
+  }
+}
+
+// Initialize leader election on page startup
+$(function() {
+  init_discord_relay_lock();
+});
+
+function decode_base64_chat_text(str) {
+  if (typeof str !== 'string' || !str.startsWith('base64')) return str;
+  const b64 = str.replace(/^base64/, '');
+  try {
+    if (typeof window.MB?.decode_message_text === 'function') {
+      return window.MB.decode_message_text(str);
+    }
+    if (typeof b64DecodeUnicode === 'function') {
+      return b64DecodeUnicode(b64);
+    }
+    return decodeURIComponent(atob(b64).split('').map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join(''));
+  } catch (e) {
+    try {
+      return atob(b64);
+    } catch (e2) {
+      return str;
+    }
+  }
+}
+
+function send_discord_webhook_payload(payload, isPrivate) {
+  const playerWebhook = get_avtt_setting_value('discordWebhookUrl');
+  const dmWebhook = get_avtt_setting_value('discordDmWebhookUrl');
+  const mirrorToDm = get_avtt_setting_value('discordDmMirrorPublic') !== false;
+
+  const destinations = [];
+  if (isPrivate) {
+    if (dmWebhook && typeof dmWebhook === 'string' && dmWebhook.startsWith('https://')) {
+      destinations.push(dmWebhook);
+    }
+  } else {
+    if (playerWebhook && typeof playerWebhook === 'string' && playerWebhook.startsWith('https://')) {
+      destinations.push(playerWebhook);
+    }
+    if (mirrorToDm && dmWebhook && typeof dmWebhook === 'string' && dmWebhook.startsWith('https://') && dmWebhook !== playerWebhook) {
+      destinations.push(dmWebhook);
+    }
+  }
+
+  for (const url of destinations) {
+    fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).catch(err => console.debug('[Discord Relay] Error posting webhook:', err));
+  }
+}
+
+function convert_html_card_to_discord_markdown(html) {
+  if (!html) return { title: '', subtitle: '', body: '', mediaUrl: '' };
+  const $temp = $('<div>').html(html);
+
+  // Extract media
+  const imgEl = $temp.find('img.monster-image, img.magnify, img').first();
+  const videoEl = $temp.find('video').first();
+  let mediaUrl = imgEl.attr('src') || imgEl.attr('href') || videoEl.attr('src') || videoEl.find('source').attr('src') || '';
+  if (mediaUrl && typeof mediaUrl === 'string') {
+    if (mediaUrl.startsWith('//')) mediaUrl = 'https:' + mediaUrl;
+    if (mediaUrl.startsWith('above-bucket-not-a-url')) mediaUrl = new Promise(async (resolve) => {
+      await getAvttStorageUrl(mediaUrl, true).then((url) => {
+        resolve(url);
+      });
+    });
+  } else {
+    mediaUrl = '';
+  }
+
+  // Extract title
+  let title = '';
+  const titleSelectors = [
+    '.ct-sidebar__heading-title',
+    '.ct-sidebar__heading',
+    '[class*="heading-title"]',
+    '.mon-stat-block__name',
+    '.tooltip-header',
+    'h1',
+    'h2',
+    'h3'
+  ];
+  for (const sel of titleSelectors) {
+    const el = $temp.find(sel).first();
+    if (el.length && el.text().trim()) {
+      title = el.text().trim();
+      el.remove();
+      break;
+    }
+  }
+  if (!title) {
+    const featureEl = $temp.find('p > em > strong, p > strong > em, p > strong, div > strong').first();
+    if (featureEl.length && featureEl.text().trim()) {
+      title = featureEl.text().replace(/[.:\s]+$/, '').trim();
+      featureEl.remove();
+    }
+  }
+
+  // Extract subtitle (e.g. 3rd-level evocation)
+  let subtitle = '';
+  const subEl = $temp.find('.ct-spell-detail__level-school, .ct-sidebar__header-secondary, [class*="level-school"]').first();
+  if (subEl.length && subEl.text().trim()) {
+    subtitle = subEl.text().trim();
+    subEl.remove();
+  }
+
+  // Format property labels (e.g. Casting Time:, Range:)
+  $temp.find('[class*="item-label"], [class*="__label"]').each(function() {
+    const lbl = $(this).text().trim();
+    if (lbl) {
+      $(this).replaceWith(`**${lbl}** `);
+    }
+  });
+
+  // Remove non-content elements
+  $temp.find('script, style, button, svg, [class*="styles_button"], .damageButtonsContainer').remove();
+  $temp.find('img, video').remove();
+
+  // Links
+  $temp.find('a').each(function() {
+    const href = $(this).attr('href');
+    const text = $(this).text().trim();
+    if (href && text && href !== text) {
+      $(this).replaceWith(`[${text}](${href})`);
+    } else if (href) {
+      $(this).replaceWith(href);
+    }
+  });
+
+  // Headers
+  $temp.find('h1, h2, h3, h4').each(function() {
+    const text = $(this).text().trim();
+    if (text) $(this).replaceWith(`\n**${text}**\n`);
+  });
+
+  // Bold & Italic
+  $temp.find('strong, b').each(function() {
+    const t = $(this).text().trim();
+    if (t) $(this).replaceWith(`**${t}**`);
+  });
+  $temp.find('em, i').each(function() {
+    const t = $(this).text().trim();
+    if (t) $(this).replaceWith(`*${t}*`);
+  });
+
+  // List items
+  $temp.find('li').each(function() {
+    const t = $(this).text().trim();
+    if (t) $(this).replaceWith(`\n• ${t}`);
+  });
+
+  // Paragraphs and line breaks
+  $temp.find('br').replaceWith('\n');
+  $temp.find('p, div, tr').each(function() {
+    $(this).prepend('\n').append('\n');
+  });
+
+  let body = ($temp.text() || '')
+    .replace(/[ \t]+/g, ' ')
+    .replace(/\n\s*\n\s*\n+/g, '\n\n')
+    .trim();
+
+  return { title, subtitle, body, mediaUrl };
+}
+
+function relay_chat_to_discord(msg) {
+  if (!window.DM || !window.isDiscordRelayLeader) return;
+  if (typeof get_avtt_setting_value !== 'function') return;
+  if (get_avtt_setting_value('discordRelayChat') === false) return;
+
+  const data = msg.data || {};
+  const inj = data.injected_data || msg;
+  const isWhisper = Boolean(
+    inj.whisper || 
+    inj.whisper_to || 
+    inj.is_whisper || 
+    inj.sendToOverride === 'DungeonMaster' || 
+    inj.sendToOverride === 'DM' || 
+    inj.sendToOverride === 'Self' ||
+    msg.messageScope === 'userId' || 
+    data.context?.messageScope === 'userId' || 
+    data.sendTo === 'self' || 
+    data.sendTo === 'dungeonmaster'
+  );
+
+  const rollId = data.rollId || msg.id;
+  const chatId = rollId || inj.chat_id || (inj.player + '_' + (inj.text || '').slice(0, 80));
+  const dedupeKey = `${chatId}_${isWhisper ? 'priv' : 'pub'}`;
+  if (relayedDiscordChatKeys.has(dedupeKey) || (rollId && relayedDiscordRollKeys.has(dedupeKey))) {
+    return;
+  }
+  relayedDiscordChatKeys.add(dedupeKey);
+  if (relayedDiscordChatKeys.size > 200) {
+    const first = relayedDiscordChatKeys.values().next().value;
+    relayedDiscordChatKeys.delete(first);
+  }
+
+  const player = inj.player || data.player_name || 'AboveVTT';
+  let avatar = inj.img || data.player_img || data.avatarUrl || data.context?.avatarUrl;
+  if (avatar && typeof avatar === 'string' && !avatar.startsWith('above-bucket-not-a-url')) {
+    if (avatar.startsWith('//')) avatar = 'https:' + avatar;
+  } else if (avatar && typeof avatar === 'string' && avatar.startsWith('above-bucket-not-a-url')) {
+    avatar = new Promise(async (resolve) => {
+      await getAvttStorageUrl(avatar, true).then((url) => {
+        resolve(url);
+      });
+    });
+  } else {
+    avatar = null;
+  }
+
+  let rawText = decode_base64_chat_text(inj.text || '');
+
+  // 1. Check if this is an injected roll card (e.g. Disabled DDB dice roll)
+  const isRollCard = Boolean(
+    inj.disableDDBDice || 
+    (typeof rawText === 'string' && rawText.includes('abovevtt-roll-container')) || 
+    (inj.rollTitle && inj.result !== undefined && typeof rawText === 'string' && rawText.includes('tss-'))
+  );
+
+  if (isRollCard) {
+    if (get_avtt_setting_value('discordRelayRolls') === false) return;
+
+    const $rollDiv = $('<div>').html(rawText);
+    const container = $rollDiv.find('.abovevtt-roll-container');
+
+    const rollTitle = inj.rollTitle || $rollDiv.find('.aboveDiceOutput').text().trim() || 'Dice Roll';
+    const rollType = inj.rollType || $rollDiv.find('[class*="abovevtt-roll-"]').text().trim() || 'Roll';
+    const total = inj.result !== undefined ? inj.result : ($rollDiv.find('.aboveDiceTotal').text().trim() || '0');
+
+    let breakdown = '';
+    const titleAttr = container.attr('title') || '';
+    if (titleAttr) {
+      const parts = titleAttr.split(/<br\s*\/?>/i);
+      const formula = parts[0]?.trim();
+      const calc = parts[1]?.trim();
+      if (calc && calc !== String(total)) {
+        breakdown = calc;
+      } else if (formula && formula !== String(total)) {
+        breakdown = formula;
+      }
+    }
+
+    const isCrit = container.hasClass('crit-success') || (breakdown && breakdown.includes('(20)'));
+    const isFumble = container.hasClass('crit-fail') || (breakdown && breakdown.includes('(1)'));
+    const damageType = inj.damageType;
+    const spellSave = inj.spellSave || $rollDiv.find('.custom-spell-save-text').text().trim();
+
+    let color = isWhisper ? 0x9B59B6 : 0x5865F2;
+    if (isCrit) color = 0x2ECC71;
+    if (isFumble) color = 0xE74C3C;
+
+    let titlePrefix = isWhisper ? '🔒 [Secret DM Roll] ' : '';
+    let rollDesc = `**${damageType ? `${damageType} ` : ''}${rollType}:** ${total}`;
+    if (breakdown) {
+      rollDesc += ` \`[${breakdown}]\``;
+    }
+    if (spellSave) {
+      rollDesc += `\n*${spellSave}*`;
+    }
+
+    const embed = {
+      title: `${titlePrefix}${rollTitle}`,
+      description: rollDesc,
+      color: color,
+      footer: { text: isWhisper ? 'AboveVTT DM Game Log' : 'AboveVTT Game Log' }
+    };
+    if (player) {
+      embed.author = { name: player };
+      if (avatar) embed.author.icon_url = avatar;
+    }
+    if (avatar) {
+      embed.thumbnail = { url: avatar };
+    }
+
+    const payload = {
+      username: player,
+      embeds: [embed]
+    };
+    if (avatar) payload.avatar_url = avatar;
+
+    send_discord_webhook_payload(payload, isWhisper);
+    return;
+  }
+
+  // 2. Check if this is a rich card, send to gamelog, or image
+  const isCardOrMedia = Boolean(
+    (typeof inj.text === 'string' && inj.text.startsWith('base64')) ||
+    (typeof rawText === 'string' && (
+      rawText.includes('<img') ||
+      rawText.includes('<video') ||
+      rawText.includes('ct-sidebar') ||
+      rawText.includes('ddbc-html-content') ||
+      rawText.includes('mon-stat-block') ||
+      rawText.includes('tooltip') ||
+      rawText.includes('<table') ||
+      rawText.includes('<h1>') ||
+      rawText.includes('<h2>') ||
+      rawText.includes('<h3>')
+    ))
+  );
+
+  if (isCardOrMedia) {
+    const card = convert_html_card_to_discord_markdown(rawText);
+    let cardTitle = card.title;
+    if (!cardTitle) {
+      cardTitle = card.mediaUrl ? (player ? `${player}` : 'Shared Image') : (inj.action || 'AboveVTT Game Log');
+    }
+    let titlePrefix = isWhisper ? '🔒 ' : '';
+    let fullTitle = `${titlePrefix}${cardTitle}`;
+    if (fullTitle.length > 250) fullTitle = fullTitle.slice(0, 247) + '...';
+
+    let description = '';
+    if (card.subtitle) {
+      description += `*${card.subtitle}*\n\n`;
+    }
+    if (card.body) {
+      description += card.body;
+    }
+    if (description.length > 4000) {
+      description = description.slice(0, 3997) + '...';
+    }
+
+    if (!description && !card.mediaUrl) {
+      return; // Nothing to post
+    }
+
+    const embed = {
+      title: fullTitle,
+      color: isWhisper ? 0x9B59B6 : 0x5865F2,
+      footer: { text: isWhisper ? 'AboveVTT DM Game Log' : 'AboveVTT Game Log' }
+    };
+    if (description) embed.description = description;
+    if (card.mediaUrl) embed.image = { url: card.mediaUrl };
+    if (player) {
+      embed.author = { name: player };
+      if (avatar) embed.author.icon_url = avatar;
+    }
+    if (avatar && !card.mediaUrl) {
+      embed.thumbnail = { url: avatar };
+    }
+
+    const payload = {
+      username: player,
+      embeds: [embed]
+    };
+    if (avatar) payload.avatar_url = avatar;
+
+    send_discord_webhook_payload(payload, isWhisper);
+    return;
+  }
+
+  // 3. Simple Chat Message
+  const $simpleDiv = $('<div>').html(rawText);
+  $simpleDiv.find('[class*="whisper"], span:has(> b:contains("To:"))').remove();
+  let cleanText = ($simpleDiv.text() || '').trim();
+  cleanText = cleanText.replace(/^To:\s*[^\s]+\s*/i, '');
+  if (!cleanText) return;
+
+  if (cleanText.length > 1950) {
+    cleanText = cleanText.slice(0, 1947) + '...';
+  }
+
+  const payload = {
+    username: player,
+    content: isWhisper ? `🔒 *[Whisper to ${inj.whisper || 'DM'}]* ${cleanText}` : cleanText
+  };
+  if (avatar) payload.avatar_url = avatar;
+
+  send_discord_webhook_payload(payload, isWhisper);
+}
+
+async function relay_roll_to_discord(msg) {
+  if (!window.DM || !window.isDiscordRelayLeader) return;
+  if (typeof get_avtt_setting_value !== 'function') return;
+  if (get_avtt_setting_value('discordRelayRolls') === false) return;
+
+  const data = msg.data || {};
+  const context = data.context || {};
+  const actor = context.name || data.characterName || 'Character';
+  const action = data.action || 'Dice Roll';
+
+  // Determine if roll is private / secret (Self roll or sent to DM)
+  // If messageScope is 'gameId' or sendTo is 'everyone', it is explicitly public (e.g. standard roll or revealed via Send To Everyone)
+  const isPrivate = (msg.messageScope === 'gameId' || context.messageScope === 'gameId' || data.sendTo === 'everyone') ? false :
+                    (msg.messageScope === 'userId' || 
+                     context.messageScope === 'userId' || 
+                     data.sendTo === 'self' || 
+                     data.sendTo === 'dungeonmaster');
+
+  const rollId = data.rollId || msg.id;
+  const dedupeKey = rollId ? `${rollId}_${isPrivate ? 'priv' : 'pub'}` : null;
+  if (dedupeKey && relayedDiscordRollKeys.has(dedupeKey)) {
+    return;
+  }
+  if (dedupeKey) {
+    relayedDiscordRollKeys.add(dedupeKey);
+    if (relayedDiscordRollKeys.size > 200) {
+      const first = relayedDiscordRollKeys.values().next().value;
+      relayedDiscordRollKeys.delete(first);
+    }
+  }
+
+  const rolls = data.rolls || [];
+  if (!rolls.length) return;
+
+  const parts = [];
+  let isCrit = false;
+  let isFumble = false;
+
+  for (const r of rolls) {
+    let resStr = '';
+    if (r.result?.total !== undefined) {
+      resStr = `${r.result.total}`;
+      if (r.result.text && String(r.result.text) !== String(r.result.total)) {
+        resStr += ` \`[${r.result.text}]\``;
+      }
+    } else if (r.total !== undefined) {
+      resStr = `${r.total}`;
+    }
+    if (r.diceNotationStr === '1d20' || (r.rollType && r.rollType.includes('hit'))) {
+      if (r.result?.total === 20 || (r.result?.text && String(r.result.text).includes('(20)'))) isCrit = true;
+      if (r.result?.total === 1 || (r.result?.text && String(r.result.text).includes('(1)'))) isFumble = true;
+    }
+    parts.push(`**${r.rollType || 'Roll'}:** ${resStr}`);
+  }
+
+  let color = isPrivate ? 0x9B59B6 : 0x5865F2; // Purple for private DM roll, Blurple for public
+  if (isCrit) color = 0x2ECC71; // Green
+  if (isFumble) color = 0xE74C3C; // Red
+
+  let avatar = context.avatarUrl || data.avatarUrl;
+  if (avatar && typeof avatar === 'string' && !avatar.startsWith('above-bucket-not-a-url')) {
+    if (avatar.startsWith('//')) avatar = 'https:' + avatar;
+  } else if(avatar.startsWith('above-bucket-not-a-url')) {
+    avatar = await getAvttStorageUrl(avatar, true);
+  }else {
+    avatar = null;
+  }
+
+  let titlePrefix = '';
+  if (isPrivate) {
+    titlePrefix = '🔒 [Secret DM Roll] ';
+  } else if (msg.isRevealed) {
+    titlePrefix = '📢 [Revealed] ';
+  }
+
+  const embed = {
+    title: `${titlePrefix}${action}`,
+    description: parts.join('\n'),
+    color: color,
+    footer: { text: isPrivate ? 'AboveVTT DM Game Log' : (msg.isRevealed ? 'AboveVTT Revealed Roll' : 'AboveVTT Game Log') }
+  };
+
+  if (actor) {
+    embed.author = { name: actor };
+    if (avatar) embed.author.icon_url = avatar;
+  }
+  if (avatar) {
+    embed.thumbnail = { url: avatar };
+  }
+
+  const payload = {
+    username: actor,
+    embeds: [embed]
+  };
+  if (avatar) {
+    payload.avatar_url = avatar;
+  }
+
+  // Routing: Secret rolls ONLY go to DM channel, public rolls go to player channel
+  send_discord_webhook_payload(payload, isPrivate);
+}
+
 function isIOS() {
   return (/iPad|iPhone|iPod/.test(navigator.userAgent) || 
 	  (navigator?.platform === 'MacIntel' && navigator?.maxTouchPoints > 1));
@@ -683,7 +1183,7 @@ function monitor_console_logs() {
         }
 
         if (get_avtt_setting_value("aggressiveErrorMessages") && !log.value?.some(v => typeof v == 'object' && v.doNotRelog == true)) {
-          showError(new Error(`${log.type} ${log.message}`), ...log.value);
+          showError(new Error(`${log.type} ${log.value?.[0]}`), ...log.value);
         }
       } else {
         console.otherLogs.unshift(log);
@@ -868,14 +1368,14 @@ function get_available_styles(){
       }
       return styles;
 }
-function add_aoe_to_statblock(html){
+function add_aoe_to_statblock(html, followingText = ''){
 
   html = html.replaceAll(/&shy;|­/gi, '')
     .replace(/(?:[^\S\r\n]*\r?\n){2,}[^\S\r\n]*/g, ' ') // heals the blank line runs left behind by previously injected buttons
 
   const aoeRegEx = /(([\d]+)-foot(?:(?:-long(?:,)? ([\d]+)-foot-wide)|(?:-radius(?:, ([\d]+)-foot-high)?))?\s+([a-zA-Z]+))((?:(?!\d+-foot)(?![^<]*>)[^<])*)/gi;
 
-  return html.replaceAll(aoeRegEx, function(m, m1, m2, m3, m4, m5, m6, m7) {
+  return html.replaceAll(aoeRegEx, function(m, m1, m2, m3, m4, m5, m6, offset, source) {
     const shape = m5.toLowerCase();
 
     // Guard clause for unsupported shapes
@@ -887,17 +1387,30 @@ function add_aoe_to_statblock(html){
       return `${m}`;
     }
 
-    let sentencePart = 'default';
-
+    let aoeType = 'default';
+    const availableStyles = get_available_styles().map(s => s.toLowerCase().trim());
     if (m6 !== undefined) {
-
       const words = m6.toLowerCase().trim().split(/[^\d\w]+/gi).filter(Boolean);
-      const availableStyles = get_available_styles().map(s => s.toLowerCase().trim());
-
+      
       for (let i = 0; i < words.length; i++) {
         const candidate = words.slice(0, words.length -i).join('-');
         if (availableStyles.includes(candidate)) {
-          sentencePart = candidate;
+          aoeType = candidate;
+          break;
+        }
+      }
+    }
+    if (aoeType === 'default') {
+      const followingHtml = source.slice(offset + m1.length);
+      const sameParagraph = followingHtml.split(/<\/p\s*>/i)[0];
+      const template = document.createElement('template');
+      template.innerHTML = sameParagraph;
+
+      const damageText = (template.content.textContent + followingText).split(/\b\d+-foot\b/i)[0];
+      for (const damageType of damageText.matchAll(/\b([a-zA-Z]+)\s+damage\b/gi)) {
+        const candidate = damageType[1].toLowerCase();
+        if (availableStyles.includes(candidate)) {
+          aoeType = candidate;
           break;
         }
       }
@@ -906,7 +1419,7 @@ function add_aoe_to_statblock(html){
       ? ` data-line-width=${m3 !== undefined ? `'${m3}'`: '5'}` 
       : '';
 
-    return `<button class='avtt-aoe-button' border-width='1px' title='Place area of effect token' data-shape='${shape}' data-style='${sentencePart}' data-size='${m2}' data-name='${m5} AoE'${lineWidthAttr}>${m1}</button>${m6 !== undefined ? m6 : ''}`;
+    return `<button class='avtt-aoe-button' border-width='1px' title='Place area of effect token' data-shape='${shape}' data-style='${aoeType}' data-size='${m2}' data-name='${m5} AoE'${lineWidthAttr}>${m1}</button>${m6 !== undefined ? m6 : ''}`;
   });
 }
 async function embedDDBSection(target){
@@ -976,34 +1489,8 @@ function add_aoe_statblock_click(target, tokenId = undefined){
     }
   })
 }
-function create_update_token(options, save = true) {
-  noisy_log("create_update_token");
-  let self = this;
-  let id = options.id;
-  options.scaleCreated = window.CURRENT_SCENE_DATA.scale_factor;
 
-  if (!(id in window.TOKEN_OBJECTS)) {
-    window.TOKEN_OBJECTS[id] = new Token(options);
-  }
 
-  if(options.repositionAoe != undefined){
-    window.TOKEN_OBJECTS[id].place(0);
-    let origin, dx, dy;   
-    origin = getOrigin(window.TOKEN_OBJECTS[id]);
-    dx = origin.x - options.repositionAoe.x;
-    dy = origin.y - options.repositionAoe.y;        
-    options.left = `${parseFloat(options.left) - dx}px`;
-    options.top = `${parseFloat(options.top) - dy}px`;
-    delete options.repositionAoe;
-  }
-  
-  window.TOKEN_OBJECTS[id].place(0);
-  window.TOKEN_OBJECTS[id].sync();
-  if(window.all_token_objects[id] == undefined){
-    window.all_token_objects[id] = window.TOKEN_OBJECTS[id]	
-  }
-
-}
 /** Logs that are super noisy should be sent through here.
  * This allows us to enable these logs on the fly when we need to debug things that would otherwise flood the console 
  * @param message the args of the console log 
@@ -1028,7 +1515,7 @@ function noisy_log(...message) {
 
 
 /** Runs the dice notation/aoe replacements over an html string. */
-function apply_avtt_roll_button_markup(html){
+function apply_avtt_roll_button_markup(html, followingText = ''){
   const dashToMinus = /([\s>])−(\d)/gi
 
   // apply most specific regex first matching all possible ways to write a dice notation
@@ -1046,7 +1533,6 @@ function apply_avtt_roll_button_markup(html){
   const damageRollRegex = new RegExp(`\\s*([:\\s>]|^)(${rollFormula})([\\.\\):\\s<,]|\$)`, 'gi');
   const hitRollRegexBracket = /\s*(?<![0-9]+d[0-9]+)(\()([+-]\s?[0-9]+)(\))/gi
   const hitRollRegex = /\s*(?<!(?:[0-9]+d)?[0-9]+)([:\s>]|^)([+-]\s?[0-9]+)([:\s<,]|$)/gi
-  const dRollRegex = /\s*([\s>]|^)(\s?d[0-9]+)([^+-])/gi
   const rechargeRegEx = /\s*(Recharge [0-6]?\s?[—–-]?\s?[0-6])/gi
   const actionType = "roll"
 
@@ -1060,10 +1546,9 @@ function apply_avtt_roll_button_markup(html){
     .replaceAll(damageRollRegex, ` $1<button data-exp='$2' data-mod='' data-rolltype='damage' data-actiontype='${actionType}' class='avtt-roll-button' title='${actionType}'>$2</button>$3`)
     .replaceAll(hitRollRegexBracket, ` <button data-exp='1d20' data-mod='$2' data-rolltype='to hit' data-actiontype=${actionType} class='avtt-roll-button' title='${actionType}'>$1$2$3</button>`)
     .replaceAll(hitRollRegex, ` $1<button data-exp='1d20' data-mod='$2' data-rolltype='to hit' data-actiontype=${actionType} class='avtt-roll-button' title='${actionType}'>$2</button>$3`)
-    .replaceAll(dRollRegex, `$1<button data-exp='1$2' data-mod='' data-rolltype='to hit' data-actiontype=${actionType} class='avtt-roll-button' title='${actionType}'>$2</button>$3`)
     .replaceAll(rechargeRegEx, `<button data-exp='1d6' data-mod='' data-rolltype='recharge' data-actiontype='Recharge' class='avtt-roll-button' title='${actionType}'>$1</button>`)
 
-  return add_aoe_to_statblock(updated);
+  return add_aoe_to_statblock(updated, followingText);
 }
 
 
@@ -1123,7 +1608,15 @@ function add_roll_buttons_to_text(sheetElement){
     if (!should_roll_scan_text(textNode)) continue;
 
     const escaped = textNode.nodeValue.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
-    const updated = apply_avtt_roll_button_markup(escaped);
+    let followingText = '';
+    const paragraph = textNode.parentElement.closest('p');
+    if (paragraph && sheetElement.contains(paragraph)) {
+      const range = ownerDocument.createRange();
+      range.setStartAfter(textNode);
+      range.setEnd(paragraph, paragraph.childNodes.length);
+      followingText = range.cloneContents().textContent;
+    }
+    const updated = apply_avtt_roll_button_markup(escaped, followingText);
     if (updated === escaped) continue;
 
     const parsed = ownerDocument.createElement('template');
@@ -1313,11 +1806,16 @@ function add_journal_roll_buttons(target, tokenId=undefined, specificImage=undef
 
   // terminate the clones reference, overkill but rather be safe when it comes to memory
   currentElement = null;
+  const avttRollButtons = $currTarget.find(".avtt-roll-button");
+  avttRollButtons.off('pointerdown.click touchstart.click').on('pointerdown.click touchstart.click', clickHandler);
+  avttRollButtons.off('contextmenu').on('contextmenu', rightClickHandler);
+  avttRollButtons.off('click.prevent').on('click.prevent', function(e){
+    e.preventDefault();
+    e.stopPropagation();
+  });
 
-  $currTarget.find(".avtt-roll-button").off('pointerdown.click touchstart.click').on('pointerdown.click touchstart.click', clickHandler);
-  $currTarget.find(".avtt-roll-button").on("contextmenu", rightClickHandler);
-
-  $currTarget.find("button.avtt-roll-formula-button").off('pointerdown.avttRoll touchstart.avttRoll').on('pointerdown.avttRoll touchstart.avttRoll', function(clickEvent) {
+  const avttRollFormulaButtons = $currTarget.find(".avtt-roll-formula-button");
+  avttRollFormulaButtons.off('pointerdown.avttRoll touchstart.avttRoll').on('pointerdown.avttRoll touchstart.avttRoll', function(clickEvent) {
     if (clickEvent.button === 2) return;
     clickEvent.preventDefault();
     clickEvent.stopPropagation();
@@ -1328,7 +1826,7 @@ function add_journal_roll_buttons(target, tokenId=undefined, specificImage=undef
     const diceRoll = DiceRoll.fromSlashCommand(slashCommand, tokenName, tokenImage, entityType, tokenId, damageType); // TODO: add gamelog_send_to_text() once that's available on the characters page without avtt running
     window.diceRoller.roll(diceRoll, undefined, undefined, undefined, undefined, damageType);
   });
-  $currTarget.find(`button.avtt-roll-formula-button`).off('contextmenu.rpg-roller').on('contextmenu.rpg-roller', function(e){
+  avttRollFormulaButtons.off('contextmenu.rpg-roller').on('contextmenu.rpg-roller', function(e){
     e.stopPropagation();
     e.preventDefault();
     let rollData = {}
@@ -1350,7 +1848,151 @@ function add_journal_roll_buttons(target, tokenId=undefined, specificImage=undef
         .present(e.clientY, e.clientX, e.currentTarget.ownerDocument)
     }
   })
+  const snippetContainer = $currTarget.closest('.ct-feature-snippet, [class*="styles_snippet"]')
+  if(is_characters_page() && snippetContainer.length > 0 && (snippetContainer.find('.avtt-roll-formula-button').length > 0 || snippetContainer.find('.avtt-roll-button').length > 0)){
+    const snippetTitle = snippetContainer.find('>.ct-feature-snippet__heading, >[class*="styles_heading"]');
+    snippetTitle.off("pointerdown.roll touchstart.roll").on("pointerdown.roll touchstart.roll", function (e) {
+      if (e.button === 2) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if($(e.target).text().includes('Recharge'))
+        return;
+      let rollButtons = $(e.currentTarget).closest('.ct-feature-snippet, [class*="styles_snippet"]').find('.avtt-roll-button:not([data-rolltype="recharge"]), .avtt-roll-formula-button');
+      
 
+
+      const displayName = specificName 
+        ? specificName 
+          : window.PLAYER_NAME || "THE DM";
+      const creatureAvatar = specificImage || window.PLAYER_IMG;
+      $(e.currentTarget).closest('.ct-feature-snippet, [class*="styles_snippet"]').find('.avtt-aoe-button')?.click();
+      for(let i = 0; i<rollButtons.length; i++){      
+        let data = getRollData(rollButtons[i]);
+        let diceRoll;
+
+       
+        if(data.expression != undefined){
+          const buffedExpression = adjustRollWithRollBuffs(`${data.expression}${data.modifier}`, data.rollType, $(e.currentTarget));
+          
+          if (/^1d20[+-]([0-9]+)/g.test(data.expression)) {
+
+             if(e.altKey){
+                if(e.shiftKey){
+                  diceRoll = new DiceRoll(`3d20kh1${data.modifier}`, data.rollTitle, data.rollType, displayName, creatureAvatar, "monster");
+                 }
+                 else if((!isMac() && e.ctrlKey) || e.metaKey){
+                  diceRoll = new DiceRoll(`3d20kl1${data.modifier}`, data.rollTitle, data.rollType, displayName, creatureAvatar, "monster");
+                 }
+             }
+             else if(e.shiftKey){
+              diceRoll = new DiceRoll(`2d20kh1${data.modifier}`, data.rollTitle, data.rollType, displayName, creatureAvatar, "monster");
+             }
+             else if((!isMac() && e.ctrlKey) || e.metaKey){
+              diceRoll = new DiceRoll(`2d20kl1${data.modifier}`, data.rollTitle, data.rollType, displayName, creatureAvatar, "monster");
+             }else{
+              diceRoll = new DiceRoll(buffedExpression, data.rollTitle, data.rollType, displayName, creatureAvatar, "monster")
+             }
+          }
+          else{
+            diceRoll = new DiceRoll(buffedExpression, data.rollTitle, data.rollType, displayName, creatureAvatar, "monster")
+          }
+
+          window.diceRoller.roll(diceRoll, true, window.CHARACTER_AVTT_SETTINGS.critRange ? window.CHARACTER_AVTT_SETTINGS.critRange : 20, window.CHARACTER_AVTT_SETTINGS.crit ? window.CHARACTER_AVTT_SETTINGS.crit : 2, data.spellSave, data.damageType);
+        }
+      }
+    })
+    snippetTitle.off("click.prevent").on("click.prevent", function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+    });
+    snippetTitle.addClass('rollable-snippet-title');
+  }
+  $currTarget.find("p>em>strong, p>strong>em, div>strong>em, div>em>strong, p>span>em>strong, p>span>strong>em").off("contextmenu.sendToGamelog").on("contextmenu.sendToGamelog", function (e) {
+		e.preventDefault();
+		if(e.altKey || e.shiftKey || (!isMac() && e.ctrlKey) || e.metaKey)
+		return;
+		let outerP = e.target.closest('p, div').outerHTML;
+		const regExFeature = new RegExp(`${e.target.outerHTML.replace(/([\(\)])/g,"\\$1")}[\\s\\S]+?(?=(<\/p>|<\/div>|<strong><em|<em><strong))`, 'gi');
+		let match = outerP.match(regExFeature);
+
+
+		if(match){
+			let matched = `<p>${match[0]}</p>`;
+		
+
+			if ($(e.target.closest('p, div')).find('em>strong, strong>em').length == 1){
+				let nextParagraphs = $(e.target.closest('p, div')).nextUntil('p:has(>em>strong), p:has(>strong>em), div:has(>strong>em), div:has(>em>strong)');
+				for(let i=0; i<nextParagraphs.length; i++){   
+				matched = `${matched}${nextParagraphs[i].outerHTML.trim()}`;
+				}
+			}
+		
+		
+			matched = `<div>${matched}</div>`;
+			send_html_to_gamelog(matched);
+		}
+		
+	})
+
+  $currTarget.find("p>em>strong, p>strong>em, div>strong>em, div>em>strong, p>span>em>strong, p>span>strong>em").off("pointerdown.roll touchstart.roll").on("pointerdown.roll touchstart.roll", function (e) {
+    if (e.button === 2) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+
+    if($(e.target).text().includes('Recharge'))
+      return;
+    let rollButtons = $(e.currentTarget).closest('em:has(strong), strong:has(em)').nextUntil(':has(.avtt-ability-roll-button)').closest('.avtt-roll-button:not([data-rolltype="recharge"])');
+    
+
+    $(e.target.closest('p, div')).find('.avtt-aoe-button')?.click();
+    for(let i = 0; i<rollButtons.length; i++){      
+      let data = getRollData(rollButtons[i]);
+      let diceRoll;
+
+      if(data.expression != undefined){
+        if (/^1d20[+-]([0-9]+)/g.test(data.expression)) {
+           if(e.altKey){
+              if(e.shiftKey){
+                diceRoll = new DiceRoll(`3d20kh1${data.modifier}`, data.rollTitle, data.rollType, rollName, rollImage, "monster");
+               }
+               else if((!isMac() && e.ctrlKey) || e.metaKey){
+                diceRoll = new DiceRoll(`3d20kl1${data.modifier}`, data.rollTitle, data.rollType, rollName, rollImage, "monster");
+               }
+           }
+           else if(e.shiftKey){
+            diceRoll = new DiceRoll(`2d20kh1${data.modifier}`, data.rollTitle, data.rollType, rollName, rollImage, "monster");
+           }
+           else if((!isMac() && e.ctrlKey) || e.metaKey){
+            diceRoll = new DiceRoll(`2d20kl1${data.modifier}`, data.rollTitle, data.rollType, rollName, rollImage, "monster");
+           }else{
+            diceRoll = new DiceRoll(data.expression, data.rollTitle, data.rollType, rollName, rollImage, "monster")
+           }
+        }
+        else{
+          diceRoll = new DiceRoll(data.expression, data.rollTitle, data.rollType, rollName, rollImage, "monster")
+        }
+      
+
+
+        window.diceRoller.roll(diceRoll, true, undefined, undefined, undefined, data.damageType);
+
+      }
+    }
+  })
+  let abilities= $currTarget.find("p>em>strong, p>strong>em, div>strong>em, div>em>strong, p>span>em>strong, p>span>strong>em");
+
+  for(let i = 0; i<abilities.length; i++){
+    if (!abilities[i].textContent.replace(/[\u200B-\u200D\uFEFF]/g, '').trim()) {
+      $(abilities[i]).removeClass('avtt-ability-roll-button');
+      continue;
+    }
+    if($(abilities[i]).closest('em:has(strong), strong:has(em)').nextUntil('em:has(strong), strong:has(em)').is('.avtt-roll-button, :has(.avtt-roll-button)')){
+      $(abilities[i]).toggleClass('avtt-ability-roll-button', true);
+    }
+  }
   console.groupEnd()
 }
 /**
@@ -1445,8 +2087,6 @@ function init_my_dice_details(){
 function general_statblock_formating(input){
   input = input.replace(/&nbsp;/g,' ')
 
-  input = input.replace(/^((\s+?)?<(strong|em)>(<(strong|em)>)?([a-z0-9\s\.\(\)]+)(<\/(strong|em)>)?<\/(strong|em)>)/gi, '$6');
-
   //bold top of statblock info
   input = input.replace(/^(Senses|Gear|Skills|Damage Resistances|Resistances|Immunities|Damage Immunities|Damage Vulnerabilities|Condition Immunities|Languages|Proficiency Bonus|Saving Throws)/gi, `<strong>$1</strong>`)
   input = input.replace(/^(Speed|Hit Points|HP|AC|Armor Class|Challenge|CR)([\s<][\d\()<])/gi, `<strong>$1</strong>$2`)
@@ -1457,8 +2097,19 @@ function general_statblock_formating(input){
   input = input.replace(/'/g, '’');
   // e.g. Divine Touch. Melee Spell Attack:
   input = input.replace(
-      /^(<span.+?>)?(([a-z0-9]+[\s]?){1,7})(\([^\)]+\))?(\.)([\s]+)?((Melee|Ranged|Melee or Ranged) (Weapon Attack:|Spell Attack:|Attack Roll:))?/gi,
-        '$1<em><strong>$2$5</strong></em><em>$4$6$7</em>'
+      /^(\s*(?:<[a-z][\w:-]*\b[^>]*>\s*)*)(([a-z0-9]+[\s]?){1,7})(\([^\)]+\))?(\.)([\s]+)?((Melee|Ranged|Melee or Ranged) (Weapon Attack:|Spell Attack:|Attack Roll:))?/gi,
+      function(match, prefix, name, word, qualifier, period, spacing, attack) {
+        const hasBold = /<(?:strong|b)\b/i.test(prefix);
+        const hasItalic = /<(?:em|i)\b/i.test(prefix);
+        if (hasBold && hasItalic) return match;
+
+        let heading = `${name}${period}`;
+        if (!hasBold) heading = `<strong>${heading}</strong>`;
+        if (!hasItalic) heading = `<em>${heading}</em>`;
+        let detail = `${qualifier || ''}${spacing || ''}${attack || ''}`;
+        if (detail.replace(/[\u200B-\u200D\uFEFF]/g, '').trim() && !hasItalic) detail = `<em>${detail}</em>`;
+        return `${prefix}${heading}${detail}`;
+      }
   ).replace(/[\s]+\./gi, '.').replace(/<em><\/em>/gi, '');
 
   // Find actions requiring saving throws
@@ -1485,6 +2136,8 @@ function general_statblock_formating(input){
 }
 
 function process_monitored_logs() {
+  console.concerningLogs ??= [];
+  console.otherLogs ??= [];
   const logs = [...console.concerningLogs, ...console.otherLogs].sort((a, b) => a.timeStamp < b.timeStamp ? 1 : -1);
   let processedLogs = [];
   logs.forEach(log => {
@@ -1951,8 +2604,10 @@ function showErrorMessage(error, ...extraInfo) {
       extraInfo.push('<br/><b>The scene you are trying to load does not exist. You may have deleted it - try setting the DM scene to an existing map.</b>')
     }
   }
-  const messageOnly = extraInfo.shift() == 'messageOnly';
-
+  const messageOnly = extraInfo[0] == 'messageOnly';
+  if(messageOnly){
+    extraInfo.shift();
+  }
   const extraStrings = extraInfo.map(ei => {
     if (typeof ei === "object") {
       return JSON.stringify(ei)
@@ -2581,7 +3236,7 @@ async function harvest_game_id() {
     const characterId = window.location.pathname.split("/").pop();
     window.characterData = await DDBApi.fetchCharacter(characterId);
     if (!window.characterData?.campaign){
-      return false;
+      throw new Error('Unable to find campaign linked to character. Character may be disabled in the campaign. Otherwise there may be a temporary outage.')
     }
     return window.characterData?.campaign?.id?.toString();
   }
@@ -3491,9 +4146,18 @@ function createDialogMenu(rootId, options) {
   return dialog[0]; //note: return native element, NOT jquery
 }
 function basic_sanitize_html(html){
-  let sanitized = DOMPurify.sanitize(html,{ALLOWED_TAGS: ['video','img','div','p', 'b', 'i', 'button', 'span', 'path', 'polygon', 'rect', 'svg', 'circle', 'a', 'hr', 'ul', 'li', 'ol', 'h3', 'h2', 'h4', 'h1', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'br', 'input', 'strong', 'em'], ADD_ATTR: ['target', 'contenteditable']}); //This array needs to include all HTML elements the extension sends via chat.
+  let sanitized = DOMPurify.sanitize(html,{ALLOWED_TAGS: ['iframe', 'video','img','div','p', 'b', 'i', 'button', 'span', 'path', 'polygon', 'rect', 'svg', 'circle', 'a', 'hr', 'ul', 'li', 'ol', 'h3', 'h2', 'h4', 'h1', 'h5', 'h6', 'table', 'thead', 'tbody', 'tr', 'td', 'th', 'br', 'input', 'strong', 'em', 'aside'], ADD_ATTR: ['target', 'contenteditable']}); //This array needs to include all HTML elements the extension sends via chat.
   sanitized = sanitized.replace(/(?=([^\S\n]*(?:\n[^\S\n]*){2,}))\1(<)|(>)(?=([^\S\n]*(?:\n[^\S\n]*){2,}))\4/gi, '$2$3').replaceAll(/[\u200B-\u200D\uFEFF]|&(ZeroWidthSpace|#8203|#x200B);/gi, '');
-  return sanitized;
+  const template = document.createElement('template');
+  template.innerHTML = sanitized;
+  Array.from(template.content.childNodes).forEach(node => {
+    if (node.nodeType === Node.TEXT_NODE && node.textContent.replace(/[\u200B-\u200D\uFEFF]/g, '').trim()) {
+      const paragraph = document.createElement('p');
+      node.replaceWith(paragraph);
+      paragraph.appendChild(node);
+    }
+  });
+  return template.innerHTML;
 }
 
 //turn an element into a menu trigger
@@ -3839,7 +4503,9 @@ const TOKEN_BUFF_TARGETS = Object.freeze({
     'Mark of Sentinel': { 'check': ['insight', 'perception'] },
     'Mark of Shadow': { 'check': ['stealth', 'performance'] },
     'Mark of Storm': { 'check': ['acrobatics', "navigator's tools"] },
-    'Mark of Warding': { 'check': ['investigation', "thieves' tools"] }
+    'Mark of Warding': { 'check': ['investigation', "thieves' tools"] },
+    'Arcane Eloquence': { 'check': ['deception', 'intimidation', 'persuasion'] },
+    'Arcane Undertaker': { 'check': ['history', 'medicine'] },
 });
 
 const buffsDebuffs = {
@@ -4045,6 +4711,12 @@ const buffsDebuffs = {
         "save": "0",
         "check": "0",
       },
+      "+3d6": {
+        "tohit": "0",
+        "dmg": "+3d6",
+        "save": "0",
+        "check": "0",
+      },
       "+4d6": {
         "tohit": "0",
         "dmg": "+4d6",
@@ -4171,6 +4843,14 @@ const buffsDebuffs = {
     },
     "type": "feat",
  
+  },
+  "Elixir of Boldness": {
+    "tohit": "+d4",
+    "dmg": "0",
+    "save": "+d4",
+    "check": "0",
+    "type": "class",
+    "class": "artificer",
   },
   "Call the Hunt": {
     "tohit": "0",
@@ -4856,6 +5536,33 @@ const buffsDebuffs = {
     },
     "type": "feat",
   },
+  "Arcane Eloquence":{
+      "tohit": "0",
+      "dmg": "0",
+      "save": "0",
+      "check": "0",
+      "replace": /(.)$/gi,//last character
+      "replaceType": {
+        "check": `.ct-skills__item:contains("Persuasion"), .ct-skills__item:contains("Intimidation"), .ct-skills__item:contains("Deception")` 
+      },
+      "newRoll": '$1+1d4',
+        
+      "type": "feat",
+  },
+  "Arcane Undertaker":{
+      "tohit": "0",
+      "dmg": "0",
+      "save": "0",
+      "check": "0",
+      "replace": /(.)$/gi,//last character
+      "replaceType": {
+        "check": `.ct-skills__item:contains("History"), .ct-skills__item:contains("Medicine")` 
+      },
+      "newRoll": '$1+1d4',
+        
+      "type": "feat",
+  },
+
   "Great Weapon Fighting": {
     "multiOptions": {
       "2024": { 
@@ -5233,6 +5940,7 @@ function build_buff_dropdown(scope = { type: 'character' }, fullBuild = false, t
   const innerBuffHtml = `
     <ul id='${idPrefix}favoriteBuffs' data-group='favorite'><li>Favorite</li></ul>
     <ul data-group='class'><li>Class</li>
+      <ul data-group='artificer'><li>Artificer</li></ul>
       <ul data-group='barbarian'><li>Barbarian</li></ul>
       <ul data-group='bard'><li>Bard</li></ul>
       <ul data-group='cleric'><li>Cleric</li></ul>

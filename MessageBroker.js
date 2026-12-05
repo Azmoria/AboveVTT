@@ -314,10 +314,41 @@ const debounceSyncMeUp = mydebounce(()=>{
 	window.MB.sendMessage("custom/myVTT/syncmeup");
 }, 2000)
 
+function showDmConnectedWarning(){
+	          
+	$("#above-vtt-error-message").remove();
+	const container = $(`
+		<div id="above-vtt-error-message">
+		<h2>Another browser/device has connected as DM</h2>
+		<div id="error-message-details">
+			<p>Duplicate DM connection detected. AboveVTT websocket has been disconnected to prevent potential issues.</p>
+			<p>Multiple DM connections are not supported and may cause issues with local data overriding each other. Some message may also be duplicated such as players placing aoe.</p>
+			<p>If you wish to continue with both connections click reconnect below.</p>
+		</div>
+
+		<div class="error-message-buttons">
+			<button id="reconnect-button">Reconnect</button>
+			<button id="close-error-button">Exit AVTT</button>
+		</div>
+		</div>
+	`);
+	$(document.body).append(container);
+	$("#close-error-button").on("click", () => {	
+		window.close();
+	});
+	$("#reconnect-button").on("click", () => {
+		window.reconnectAttemptAbovews = 0;
+		window.onCloseNumberPerPopup = 0;
+		window.allowSecondDM = true;
+		window.MB.loadAboveWS();
+		removeError();
+	});     
+}
+
 class MessageBroker {
 
 	loadAboveWS(callback=null){
-		if(is_gamelog_popout() || (!is_abovevtt_page()))
+		if(is_gamelog_popout() || (!is_abovevtt_page()) || window.allowSecondDM === false)
 			return;
 		let self=this;
 		if(window.pingInterval!=undefined)
@@ -361,23 +392,19 @@ class MessageBroker {
 
 		this.abovews.onopen = function() {
 			self.loadingAboveWS = false;
-			let recovered = false;
-			if (self.callbackAboveQueue.length > 1) {
-				recovered = true;
-			}
 			let cb;
 			noisy_log('Empting callback queue list');
 			while (cb = self.callbackAboveQueue.shift()) {
 				cb();
 			};
-			if (recovered && (!window.DM)) {
-				noisy_log('asking the DM for recovery!');
+			if (!window.DM) {
 				debounceSyncMeUp();
-	 		}
+			}
+			
 			setupMBIntervals();
 		};
 
-		this.abovews.onclose = function() {
+		this.abovews.onclose = function() {		
 			if(is_gamelog_popout())
 				return;
 			if(self.reconnectTimeout != undefined){
@@ -434,6 +461,9 @@ class MessageBroker {
 
 		if (trackHistory) {
 			window.MB.track_message_history(data);
+			if (typeof relay_chat_to_discord === 'function') {
+				relay_chat_to_discord(data);
+			}
 		}
 
 
@@ -583,7 +613,13 @@ class MessageBroker {
 					console.warn("WARNING. WE RECEIVED BACK OUR OWN MESSAGE - IGNORING");
 					return;
 				}
-
+				else if(window.DM && msg.dm == 1 && !window.allowSecondDM){ 
+					showDmConnectedWarning();
+					window.allowSecondDM = false;
+					self.abovews.onclose = function() {};
+					self.abovews.close();
+					return;
+				}
 				if(self.stats.peers[msg.sender]){
 					let shouldbethis=self.stats.peers[msg.sender].sequence+1;
 					if(msg.sequence==shouldbethis){
@@ -743,7 +779,7 @@ class MessageBroker {
 				display_url_embeded(url);
 			} else if (msg.eventType === "custom/myVTT/fetchscene") {
 
-				if(msg.data.sceneid.players){
+				if(msg.data?.sceneid?.players){
 					if(msg.data.sceneid[window.PLAYER_ID] !== undefined)
 						msg.data.sceneid = msg.data.sceneid[window.PLAYER_ID];
 					else
@@ -774,7 +810,6 @@ class MessageBroker {
 					window.splitPlayerScenes = msg.data.splitPlayerScenes;
 					did_update_scenes();
 				}
-				
 			} else if (msg.eventType == "custom/myVTT/scene") {
 				self.handleScene(msg);
 			} else if (msg.eventType == "custom/myVTT/syncmeup") {
@@ -1103,7 +1138,7 @@ class MessageBroker {
 				}
 			} else if(msg.eventType == "custom/myVTT/endplayerturn" && window.DM){
 				let tokenId = $("#combat_area tr[data-current=1]").attr('data-target');
-				if(tokenId.endsWith(`characters/${msg.data.from}`) || window.all_token_objects[tokenId].options.player_owned)
+				if(tokenId?.endsWith(`characters/${msg.data.from}`) || window.all_token_objects[tokenId]?.options.player_owned)
 					$("#combat_next_button").click();				
 
 			} else if(msg.eventType=="custom/myVTT/mixer"){
@@ -1448,8 +1483,7 @@ class MessageBroker {
 						$('.import-loading-indicator .percentageLoaded').css('width', `10%`);	
 						window.CURRENT_SCENE_DATA.width = mapWidth;
 						window.CURRENT_SCENE_DATA.height = mapHeight;
-						if(window.CURRENT_SCENE_DATA.gridType == 2 || window.CURRENT_SCENE_DATA.gridType == 3){
-						}else{
+						if(window.CURRENT_SCENE_DATA.gridType != 2 && window.CURRENT_SCENE_DATA.gridType != 3){
 							delete window.CURRENT_SCENE_DATA.scaleAdjustment;
 						}
 
@@ -1457,23 +1491,21 @@ class MessageBroker {
 						$("#VTT").css("--scene-scale", scaleFactor)
 						$("#VTT").css("--scene-scale-conversion", window.CURRENT_SCENE_DATA.conversion)
 						$('#loadingStyles').remove(); // incase 2nd load
-						if(!window.DM){
-							$('body').append($(`<style id='loadingStyles'>
-								.token,
-								.door-button,
-								.aura-element-container-clip{
-									display: none !important;
-								}
-								.token[data-id*='${window.PLAYER_ID}']{
-									display: flex !important;
-								}
-								
-								.aura-element-container-clip[id*='${window.PLAYER_ID}']{
-									display:unset !important;
-								}
-							</style>`))
-						}
-
+						
+						$('body').append($(`<style id='loadingStyles'>
+							.token,
+							.door-button,
+							.aura-element-container-clip{
+								display: none !important;
+							}
+							.token[data-id*='${window.PLAYER_ID}']{
+								display: flex !important;
+							}
+							
+							.aura-element-container-clip[id*='${window.PLAYER_ID}']{
+								display:unset !important;
+							}
+						</style>`))
 
 						const continueLoading = await reset_canvas();
 						if(!continueLoading){
@@ -1510,14 +1542,23 @@ class MessageBroker {
 						if (window.TELEPORTER_PASTE_BUFFER != undefined) {
 							try {
 								const teleporterTokenId = window.TELEPORTER_PASTE_BUFFER.targetToken
+								if(!teleporterTokenId){
+									window.TELEPORTER_PASTE_BUFFER = undefined;
+									console.warn("Teleporter target not assigned.");
+								}
 								const targetPortal = window.TOKEN_OBJECTS[teleporterTokenId];
+								if(!targetPortal){
+									window.TELEPORTER_PASTE_BUFFER = undefined;
+									console.warn("Teleporter target not found.");
+								}
 								const top = (parseInt(targetPortal.options.top) + 25) * (window.CURRENT_SCENE_DATA.scale_factor / targetPortal.options.scaleCreated);
 								const left = (parseInt(targetPortal.options.left) + 25) * (window.CURRENT_SCENE_DATA.scale_factor / targetPortal.options.scaleCreated);
 								const isTeleporter = true;
 								await paste_selected_tokens(left, top, isTeleporter);
 								window.TOKEN_OBJECTS[teleporterTokenId].highlight();
 							}
-							catch {
+							catch(error) {
+								console.warn("Failed to paste teleporter tokens.", error);
 								window.TELEPORTER_PASTE_BUFFER = undefined;
 							}
 						}
@@ -1559,6 +1600,10 @@ class MessageBroker {
 						if($('#portal_config_window').length>0)
 							open_portal_config();
 						$('#loadingStyles').remove();
+						//we have these stored in window.TOKEN_OBJECTS, window.REVEALED, and window.DRAWINGS for the current scene. Clear from memory.
+						window.CURRENT_SCENE_DATA.tokens = {};
+						window.CURRENT_SCENE_DATA.reveals = [];
+						window.CURRENT_SCENE_DATA.drawings = [];
 
 						console.groupEnd()	
 						window.MB.loadNextScene();	
@@ -1784,7 +1829,7 @@ class MessageBroker {
 						data[property] = window.all_token_objects[data.id].options[property];
 					}
 					else if(property in data){
-					 window.all_token_objects[data.id].options[property] = data[property]; 
+					 	window.all_token_objects[data.id].options[property] = data[property]; 
 					}
 				}
 
@@ -1802,11 +1847,8 @@ class MessageBroker {
 				const dataWall = data.tokenWall;
 
 				const wallOptions = window.TOKEN_OBJECTS[data.id]?.options?.tokenWallPoly;
-				const relativePoints = wallOptions?.relativePoints;
 
-				const dataWallPoints = data.tokenWallPoly?.relativePoints;
-
-				if(window.TOKEN_OBJECTS[data.id] == undefined || dataWall == undefined || dataWall == false || (wallType != dataWall) || relativePoints?.[0] != dataWallPoints?.[0]){
+				if(window.TOKEN_OBJECTS[data.id] == undefined || dataWall == undefined || dataWall == false || (wallType != dataWall) || JSON.stringify(wallOptions) != JSON.stringify(data.tokenWallPoly)){
 					delete window.visionBlockingTokenCache[data.id];
 				}
 			}
@@ -1850,11 +1892,8 @@ class MessageBroker {
 				const dataWall = data.tokenWall;
 
 				const wallOptions = window.TOKEN_OBJECTS[data.id]?.options?.tokenWallPoly;
-				const relativePoints = wallOptions?.relativePoints;
 
-				const dataWallPoints = data.tokenWallPoly?.relativePoints;
-
-				if(window.TOKEN_OBJECTS[data.id] == undefined || dataWall == undefined || dataWall == false || (wallType != dataWall) || relativePoints?.[0] != dataWallPoints?.[0]){
+				if(window.TOKEN_OBJECTS[data.id] == undefined || dataWall == undefined || dataWall == false || (wallType != dataWall) || JSON.stringify(wallOptions) != JSON.stringify(data.tokenWallPoly)){
 					delete window.visionBlockingTokenCache[data.id];
 				}
 			}
@@ -1915,7 +1954,7 @@ class MessageBroker {
 
 	
 
-	handleSyncMeUp(msg) {
+	handleSyncMeUp = mydebounce((msg) =>{
 		if (DM) {
 			ct_persist(); // force refresh of combat tracker for late users
 			if (window.CURRENT_SOUNDPAD) {
@@ -1952,7 +1991,7 @@ class MessageBroker {
 				paused: $('#pause_players').hasClass('paused')
 			});
 		}
-	}
+	}, 2000);
 
 	handleAudioPlayingSync(msg){
 		if(window.DM){
@@ -2073,6 +2112,7 @@ class MessageBroker {
 			eventType: eventType,
 			sender: this.mysenderid,
 			data: data,
+			dm: window.DM ? 1 : 0
 		}
 
 		message.cloud=1;

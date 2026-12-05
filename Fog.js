@@ -1191,7 +1191,7 @@ function do_check_token_visibility() {
 
 		document.querySelectorAll('.token').forEach(el => el.classList.remove('notVisible'));
 		document.querySelectorAll('.door-button').forEach(el => el.classList.remove('notVisible'));
-		if(noSelectedTokensWithVision && window.CURRENTLY_SELECTED_TOKENS.length>0 && !isAoeTokenSelected){
+		if(window.SelectedTokenVision == true && noSelectedTokensWithVision && window.CURRENTLY_SELECTED_TOKENS.length>0 && !isAoeTokenSelected){
 			document.querySelectorAll('.vision>.aura-element').forEach(el => el.classList.add('notVisible'));
 			document.querySelectorAll('.aura-element.islight').forEach(el => el.classList.remove('notVisible'));
 		} else{
@@ -1676,10 +1676,6 @@ function redraw_grid(hpps=null, vpps=null, offsetX=null, offsetY=null, color=nul
 
 function draw_select_box(x0, y0, w, h, inside=false, selbox=false, group=false, aoeRotate=false) {
 	const sf = window.CURRENT_SCENE_DATA.scale_factor || 1.0;
-	$("#VTT").css({'--selbox-x': `${x0}`,
-		       '--selbox-y': `${y0}`,
-		       '--selbox-w': `${w}`,
-		       '--selbox-h': `${h}`});
 	
 	const rg1 = document.getElementById('rot-grab');
 	const rg2 = document.getElementById('group-rot-grab');
@@ -1777,6 +1773,12 @@ function ctxScale(canvasid,  w, h, doNotScale=false){
 	return canvas;
 }
 
+
+function set_darkness_background(brightnessPercent) {
+	const channel = Math.max(0, Math.min(100, brightnessPercent));
+	$('#VTT').css('--darkness-color', `rgb(${channel}%, ${channel}%, ${channel}%)`);
+}
+
 function reset_canvas(apply_zoom=true) {
 	const sceneMapWidth = $("#scene_map").width();
 	const sceneMapHeight = $("#scene_map").height();
@@ -1804,6 +1806,14 @@ function reset_canvas(apply_zoom=true) {
 	$("#dragbox, #rotDragbox, #capture_mouse").css({"width": sceneMapWidth, "height": sceneMapHeight});
 	ctxScale('peer_overlay', sceneMapWidth, sceneMapHeight);
 	ctxScale('temp_overlay', sceneMapWidth, sceneMapHeight, true);
+	const tokenWallPreviewCanvas = document.getElementById('token_wall_preview');
+	if (tokenWallPreviewCanvas) {
+		ctxScale('token_wall_preview', sceneMapWidth, sceneMapHeight, true);
+		if (window.drawingTokenWallTokenId && window.drawingTokenPolygonOption === 'tokenWallPoly')
+			drawTokenWallPreview(window.drawingTokenWallTokenId);
+		else
+			clearTokenWallPreview();
+	}
 	ctxScale('draw_overlay_under_fog_darkness', sceneMapWidth, sceneMapHeight, true);
 	ctxScale('fog_overlay', sceneMapWidth, sceneMapHeight, true);
 	ctxScale('draw_overlay', sceneMapWidth, sceneMapHeight, true);
@@ -1832,7 +1842,6 @@ function reset_canvas(apply_zoom=true) {
 	redraw_light_walls();
 	redraw_drawings();
 	redraw_drawn_light();
-	redraw_light();
 	redraw_fog();
 	redraw_elev();
 	set_weather_size(sceneMapWidth, sceneMapHeight);
@@ -1889,7 +1898,7 @@ function check_darkness_value(){
 
 		if ((window.SelectedTokenVision === true && tokenHasSharedVision && window.CURRENT_SCENE_DATA.disableSceneVision != 1)){
 			if(window.CURRENT_SCENE_DATA.darkness_filter > 0){
-				$('#VTT').css('--darkness-filter', `${100 - window.CURRENT_SCENE_DATA.darkness_filter}%`)
+				set_darkness_background(100 - window.CURRENT_SCENE_DATA.darkness_filter);
 			}
 			if(selectedTokensWithLight == 0){
 				rayCanvas.css('opacity', '0');
@@ -1917,7 +1926,7 @@ function check_darkness_value(){
 			else if (window.CURRENT_SCENE_DATA.disableSceneVision == 1) {
 				rayCanvas.css('opacity', '0');
 			}
-  			$('#VTT').css('--darkness-filter', darknessPercent + "%");
+			set_darkness_background(darknessPercent);
   		   	if(window.DM){
   		   		$("#light_container [id^='light_']").css('visibility', "visible");
 				$(`.token`).toggleClass('notVisible', false);
@@ -1962,7 +1971,7 @@ function check_darkness_value(){
 				'opacity': ''
 			});
 		}
-		$('#VTT').css('--darkness-filter', darknessPercent + "%");
+		set_darkness_background(darknessPercent);
 		if(!parseInt(window.CURRENT_SCENE_DATA.darkness_filter) && window.walls?.length>4){
 			lightContainer.css({'opacity': '0.3'});
 		}
@@ -2661,10 +2670,13 @@ function open_portal_config(){
 						'', 
 						''
 			]
-			window.DRAWINGS.push(data);
-			pushWallUndo({
-				undo: [[...data]],
-			})
+			const wallExists = window.DRAWINGS.find(d => d[1] == 'wall' && d[3] == data[3] && d[4] == data[4] && d[5] == data[5] && d[6] == data[6]);
+			if(!wallExists){
+				window.DRAWINGS.push(data);
+				pushWallUndo({
+					undo: [[...data]],
+				})
+			}
 			let newPortalId = `${mouseX-5}${mouseY}${mouseX+5}${mouseY}${window.CURRENT_SCENE_DATA.id}`.replaceAll('.','') 
 
 			
@@ -2692,13 +2704,9 @@ function open_portal_config(){
 				auraislight: false,
 				alwaysshowname: window.TOKEN_SETTINGS.alwaysshowname != undefined ? window.TOKEN_SETTINGS.alwaysshowname : false
 			};
-			if(window.TOKEN_OBJECTS[newPortalId] == undefined){
-				window.ScenesHandler.create_update_token(options);
-			}else {
-				window.TOKEN_OBJECTS[newPortalId] = options;
-			}
-			window.TOKEN_OBJECTS[newPortalId].place(0);
-			window.TOKEN_OBJECTS[newPortalId].sync();
+			
+			create_update_token(options);
+			
 			redraw_light_walls();
 			sync_drawings();
 			open_portal_config();
@@ -2743,7 +2751,7 @@ function open_portal_config(){
 					auraislight: false,
 					alwaysshowname: window.TOKEN_SETTINGS.alwaysshowname != undefined ? window.TOKEN_SETTINGS.alwaysshowname : false
 				};
-				window.ScenesHandler.create_update_token(options);
+				create_update_token(options);
 			}
 			if(window.all_token_objects[portalId] == undefined){
 				window.all_token_objects[portalId] = window.TOKEN_OBJECTS[portalId]	
@@ -2891,10 +2899,14 @@ function open_portal_config(){
 						(wall[10] != undefined ? wall[10] : ""),
 						(wall[11] != undefined ? wall[11] : "")
 			]
-			window.DRAWINGS.push(data);
-			pushWallUndo({
-				undo: [[...data]],
-			})
+			const wallExists = window.DRAWINGS.find(d => d[1] == 'wall' && d[3] == data[3] && d[4] == data[4] && d[5] == data[5] && d[6] == data[6]);
+			if(!wallExists){
+				window.DRAWINGS.push(data);
+				pushWallUndo({
+					undo: [[...data]],
+				})
+			}
+			
 			let clonePortalId = `${mouseX-5}${mouseY}${mouseX+5}${mouseY}${window.CURRENT_SCENE_DATA.id}`.replaceAll('.','') 
 			let teleporterCoords;
 			if(window.CURRENT_SCENE_DATA.id != portal.sceneId){
@@ -2944,13 +2956,9 @@ function open_portal_config(){
 				alwaysshowname: window.TOKEN_SETTINGS.alwaysshowname != undefined ? window.TOKEN_SETTINGS.alwaysshowname : false,
 				teleporterCoords
 			};
-			if(window.TOKEN_OBJECTS[clonePortalId] == undefined){
-				window.ScenesHandler.create_update_token(options);
-			}else {
-				window.TOKEN_OBJECTS[clonePortalId] = options;
-			}
-			window.TOKEN_OBJECTS[clonePortalId].place(0);
-			window.TOKEN_OBJECTS[clonePortalId].sync();
+			
+			create_update_token(options);
+			
 			redraw_light_walls();
 			sync_drawings();
 			open_portal_config();
@@ -3245,7 +3253,8 @@ function redraw_light_walls(options = {clearCanvas: true, editingWallPoints: fal
 				openCloseDoorButton.off('click.doors').on('click.doors', function(){
 
 						if(doorType == `teleporter`){
-							
+							if(window.TELEPORTER_PASTE_BUFFER != undefined)
+								return;
 
 							let alreadyHighlighted = false;
 							let tokenObject = window.TOKEN_OBJECTS[`${x}${y}${width}${height}${window.CURRENT_SCENE_DATA.id}`.replaceAll('.','')]
@@ -3253,6 +3262,7 @@ function redraw_light_walls(options = {clearCanvas: true, editingWallPoints: fal
 								
 							if(tokenObject?.options?.teleporterCoords?.linkedPortalId != undefined && tokenObject.options.teleporterCoords.sceneId != window.CURRENT_SCENE_DATA.id){
 								copy_selected_tokens(tokenObject.options.teleporterCoords.linkedPortalId);
+								
 								forSelTokens((token,id) => {
 									token.selected = true;
 									token.options.deleteableByPlayers = true;
@@ -3262,35 +3272,85 @@ function redraw_light_walls(options = {clearCanvas: true, editingWallPoints: fal
 								window.MB.sendMessage('custom/myVTT/highlight', {
 									id: tokenObject.options.id
 								});
-								if(!window.DM){
-									async function teleportScene(tokenObject){
-										let currentScene = await AboveApi.getCurrentScene(true);
-										let sceneIds = {}
-										let playerId = window.PLAYER_ID;
-										if(currentScene.playerscene && currentScene.playerscene.players){
-											sceneIds = {
-												...currentScene.playerscene,         
-											};
-											sceneIds[playerId] = tokenObject.options.teleporterCoords.sceneId
+								
+								async function teleportScene(tokenObject){
+
+									let currentScene = await AboveApi.getCurrentScene(true);
+									
+									let playersOnCurrentScene = [];
+									
+									if(currentScene.playerscene && currentScene.playerscene.players){
+										const playersNotOnScene =[];
+										for(let i in currentScene.playerscene){
+											if(currentScene.playerscene[i] != window.CURRENT_SCENE_DATA.id){
+												playersNotOnScene.push(i);
+											}
+											else if(currentScene.playerscene[i] == window.CURRENT_SCENE_DATA.id){
+												for(let pc of window.pcs){
+													if(i == 'players' && playersNotOnScene.includes(pc.characterId))
+														continue;
+													playersOnCurrentScene.push({id: pc.characterId, user: pc.userId});
+												}
+											}
+											
 										}
-										else if(typeof currentScene.playerscene == 'string'){
-											sceneIds = {
-												players: currentScene.playerscene,
-											};
-											sceneIds[playerId] = tokenObject.options.teleporterCoords.sceneId
+										
+									}
+									else if(typeof currentScene.playerscene == 'string' && currentScene.playerscene == window.CURRENT_SCENE_DATA.id){
+										for(let pc of window.pcs){
+											playersOnCurrentScene.push({id: pc.characterId, user: pc.userId});
 										}
-										window.splitPlayerScenes = sceneIds;
-										window.MB.sendMessage("custom/myVTT/switch_scene", { sceneId: sceneIds});
+									}
+									playersOnCurrentScene = [...new Set(playersOnCurrentScene)];
+									let movedPlayerIds = [];
+									if(shiftHeld && window.TELEPORTER_PASTE_BUFFER.tokens){
+										for(let token of Object.values(window.TELEPORTER_PASTE_BUFFER.tokens)){
+											for(let player of playersOnCurrentScene){
+												if(token.options.sheet != undefined){
+													const splitId = token.options.id.split('/');
+													const playerId = splitId[splitId.length - 1].split('?')[0];
+													if(playerId == player.id)
+														movedPlayerIds.push(player.id)
+												}
+												if(token.options.shared_vision == true || token.options.shared_vision == player.user){
+													movedPlayerIds.push(player.id)
+												}
+											}
+										};
+									}
+									if(!window.DM){
+										movedPlayerIds.push(window.PLAYER_ID);
+									}
+									movedPlayerIds = [...new Set(movedPlayerIds)]
+									
+									if(currentScene.playerscene && currentScene.playerscene.players){
+										sceneIds = {
+											...currentScene.playerscene,         
+										};
+										for(let playerID of movedPlayerIds){
+											sceneIds[playerID] = tokenObject.options.teleporterCoords.sceneId;
+										}
+										
+									}
+									else if(typeof currentScene.playerscene == 'string'){
+										sceneIds = {
+											players: currentScene.playerscene,
+										};
+										for(let playerID of movedPlayerIds){
+											sceneIds[playerID] = tokenObject.options.teleporterCoords.sceneId;
+										}
+									}
+									window.splitPlayerScenes = sceneIds;
+									window.MB.sendMessage("custom/myVTT/switch_scene", { sceneId: sceneIds});
+									if(window.DM){
+										window.MB.sendMessage("custom/myVTT/switch_scene", { sceneId: tokenObject.options.teleporterCoords.sceneId, switch_dm: true });
+										$("#scenes-panel .dm_scenes_button.selected-scene").removeClass("selected-scene");
+										$(`#scenes-panel [data-scene-id="${tokenObject.options.teleporterCoords.sceneId}"] .dm_scenes_button`).addClass("selected-scene");
+									} else{
 										window.MB.sendMessage("custom/myVTT/update_dm_player_scenes", {splitPlayerScenes: window.splitPlayerScenes});
 									}
-									teleportScene(tokenObject);
-									
 								}
-								else{
-									window.MB.sendMessage("custom/myVTT/switch_scene", { sceneId: tokenObject.options.teleporterCoords.sceneId, switch_dm: true });
-									$("#scenes-panel .dm_scenes_button.selected-scene").removeClass("selected-scene");
-									$(`#scenes-panel [data-scene-id="${tokenObject.options.teleporterCoords.sceneId}"] .dm_scenes_button`).addClass("selected-scene");
-								}
+								teleportScene(tokenObject);
 							}
 							else if(tokenObject?.options?.teleporterCoords != undefined){
 								let coords = tokenObject.options.teleporterCoords;
@@ -3548,7 +3608,7 @@ function getVisionBlockingTokenWalls(){
 			cachedData.tokenScale == tokenScale &&
 			cachedData.rot == rot &&
 			cachedData.boundaries != undefined &&
-			cachedData.tokenWallPoly?.relativePoints?.[0] == currentToken.options.tokenWallPoly?.relativePoints?.[0]
+			cachedData.tokenWallPoly == JSON.stringify(currentToken.options.tokenWallPoly)
 		){
 			visionBlockingTokenWalls = [...visionBlockingTokenWalls, ...cachedData.boundaries];
 			continue;
@@ -3562,7 +3622,7 @@ function getVisionBlockingTokenWalls(){
 			tokenScale,
 			rot,
 			boundaries: [],
-			tokenWallPoly: currentToken.options.tokenWallPoly
+			tokenWallPoly: JSON.stringify(currentToken.options.tokenWallPoly)
 		}
 		if (currentToken.options.tokenWall && currentToken.options.tokenWall?.includes('circle')){
 			let radius = (width / 2);
@@ -3617,55 +3677,116 @@ function getVisionBlockingTokenWalls(){
 			}
 		}
 		else if (currentToken.options.tokenWall && currentToken.options.tokenWall?.includes('poly')) {
-			if(currentToken.options.tokenWallPoly == undefined || currentToken.options.tokenWallPoly.relativePoints?.length < 2)
+			const wallPolygons = currentToken.options.tokenWallPoly == undefined
+				? []
+				: Array.isArray(currentToken.options.tokenWallPoly)
+					? currentToken.options.tokenWallPoly
+					: [currentToken.options.tokenWallPoly];
+			if(wallPolygons.length == 0)
 				continue;
-	
-			let points = currentToken.options.tokenWallPoly.relativePoints;
-			const imageScale = currentToken.options.tokenWallPoly?.origImageSize != undefined && currentToken.options.imageSize != undefined ? currentToken.options.imageSize / currentToken.options.tokenWallPoly.origImageSize : 1;
-			const tokenSizeScale = currentToken.options.tokenWallPoly?.origSize != undefined ? currentToken.options.size / currentToken.options.tokenWallPoly.origSize : 1;
 			const tokenLeft = parseFloat(currentToken.options.left) / sceneScale;
 			const tokenTop = parseFloat(currentToken.options.top) / sceneScale;
-			const rotatedPoints = points.map(pt => {
+			for (const wallPolygon of wallPolygons) {
+				if (wallPolygon.relativePoints?.length < 2)
+					continue;
+				const points = wallPolygon.relativePoints;
+				const imageScale = wallPolygon.origImageSize != undefined && currentToken.options.imageSize != undefined ? currentToken.options.imageSize / wallPolygon.origImageSize : 1;
+				const tokenSizeScale = wallPolygon.origSize != undefined ? currentToken.options.size / wallPolygon.origSize : 1;
+				const rotatedPoints = points.map(pt => {
 
-				let x = (pt.x * tokenSizeScale) / sceneScale;
-				let y = (pt.y * tokenSizeScale) / sceneScale;
+					let x = (pt.x * tokenSizeScale) / sceneScale;
+					let y = (pt.y * tokenSizeScale) / sceneScale;
 
-				x = cX + (tokenLeft + x - cX) * imageScale;
-				y = cY + (tokenTop + y - cY) * imageScale;
-				
-				let rotatedPoint = rotatePoint(x, y, cX, cY, rot);
-				const origRot = currentToken.options.tokenWallPoly.origRot;
-				if (origRot != undefined){
-					rotatedPoint = rotatePoint(rotatedPoint.x, rotatedPoint.y, cX, cY, -1 * (parseFloat(origRot) * (Math.PI / 180)));
-				}
-				return { x: rotatedPoint.x, y: rotatedPoint.y };
-			});
-			for (let i in rotatedPoints) {
-				let boundary = new Boundary()
-				boundary.tokenId = currentToken.options.id;
-				if (i == rotatedPoints.length - 1) {
+					x = cX + (tokenLeft + x - cX) * imageScale;
+					y = cY + (tokenTop + y - cY) * imageScale;
+					let rotatedPoint = rotatePoint(x, y, cX, cY, rot);
+					const origRot = wallPolygon.origRot;
+					if (origRot != undefined){
+						rotatedPoint = rotatePoint(rotatedPoint.x, rotatedPoint.y, cX, cY, -1 * (parseFloat(origRot) * (Math.PI / 180)));
+					}
+					return { x: rotatedPoint.x, y: rotatedPoint.y };
+				});
+				const segmentCount = wallPolygon.isLine ? rotatedPoints.length - 1 : rotatedPoints.length;
+				for (let i = 0; i < segmentCount; i++) {
+					let boundary = new Boundary()
+					boundary.tokenId = currentToken.options.id;
 					boundary.a = rotatedPoints[i];
-					boundary.b = rotatedPoints[0];
+					boundary.b = rotatedPoints[(i + 1) % rotatedPoints.length];
+					if (currentToken.options.tokenWall.includes('Window')) {
+						boundary.c = 1;
+					} else if (currentToken.options.tokenWall.includes('Curtain')) {
+						boundary.c = 8;
+					}
+					else if (currentToken.options.tokenWall.includes('Object')) {
+						boundary.terrainWall = true;
+					}
+					visionBlockingTokenWalls.push(boundary);
+					window.visionBlockingTokenCache[currentToken.options.id].boundaries.push(boundary);
 				}
-				else {
-					boundary.a = rotatedPoints[i];
-					boundary.b = rotatedPoints[parseInt(i) + 1];
-				}
-				if (currentToken.options.tokenWall.includes('Window')) {
-					boundary.c = 1;
-				} else if (currentToken.options.tokenWall.includes('Curtain')) {
-					boundary.c = 8;
-				}
-				else if (currentToken.options.tokenWall.includes('Object')) {
-					boundary.terrainWall = true;
-				}
-				visionBlockingTokenWalls.push(boundary);
-				window.visionBlockingTokenCache[currentToken.options.id].boundaries.push(boundary);
 			}
 		}
 
 	}
 	return visionBlockingTokenWalls;
+}
+
+function getTokenWallColor(tokenWall) {
+	if (tokenWall?.includes('Window'))
+		return doorColors[1].closed;
+	if (tokenWall?.includes('Curtain'))
+		return doorColors[8].closed;
+	if (tokenWall?.includes('Object'))
+		return 'rgba(0, 180, 80, 1)';
+	return 'rgba(0, 255, 0, 1)';
+}
+
+function clearTokenWallPreview() {
+	const canvas = document.getElementById('token_wall_preview');
+	canvas?.remove();
+}
+
+function drawTokenWallPreview(tokenId = window.drawingTokenWallTokenId) {
+	const token = window.TOKEN_OBJECTS[tokenId];
+	const wallSections = token?.options.tokenWallPoly;
+	if (!token || token.options.tokenStyleSelect === 'roof' || (window.drawingTokenPolygonOption ?? 'tokenWallPoly') !== 'tokenWallPoly' || !wallSections || (Array.isArray(wallSections) && wallSections.length === 0)) {
+		clearTokenWallPreview();
+		return;
+	}
+	let canvas = document.getElementById('token_wall_preview');
+	if (!canvas) {
+		const parent = document.getElementById('scene_map_container');
+		const tempCanvas = document.getElementById('temp_overlay');
+		if (!parent || !tempCanvas) {
+			console.error('Unable to create token wall preview canvas: scene overlays are unavailable.');
+			return;
+		}
+		canvas = document.createElement('canvas');
+		canvas.id = 'token_wall_preview';
+		canvas.className = 'TLA';
+		canvas.width = tempCanvas.width;
+		canvas.height = tempCanvas.height;
+		canvas.style.zIndex = '24';
+		canvas.style.pointerEvents = 'none';
+		parent.appendChild(canvas);
+	}
+	const ctx = canvas.getContext('2d');
+	if (!ctx) {
+		console.error('Unable to draw token wall preview: 2D canvas context is unavailable.');
+		return;
+	}
+	ctx.clearRect(0, 0, canvas.width, canvas.height);
+	const sceneScale = parseFloat(window.CURRENT_SCENE_DATA.scale_factor) || 1;
+	const lineWidth = Math.min(6, Math.max(6 / window.ZOOM / sceneScale, 1));
+	const color = getTokenWallColor(token.options.tokenWall);
+	ctx.save();
+	ctx.filter = 'none';
+	ctx.setLineDash([]);
+	for (const boundary of getVisionBlockingTokenWalls()) {
+		if (boundary.tokenId !== tokenId)
+			continue;
+		drawLine(ctx, boundary.a.x * sceneScale, boundary.a.y * sceneScale, boundary.b.x * sceneScale, boundary.b.y * sceneScale, color, lineWidth, sceneScale);
+	}
+	ctx.restore();
 }
 
 function door_note_icon(id){
@@ -3775,12 +3896,21 @@ function open_close_door(x1, y1, x2, y2, type=0){
 function stop_drawing() {
 	$("#reveal").css("background-color", "");
 	window.MOUSEDOWN = false;
+	if (window.drawTokenWallLine || window.drawTokenWallPolygon)
+		clearTokenWallPreview();
+	if (window.drawTokenWallLine) {
+		delete window.drawingTokenWallTokenId;
+		delete window.drawingTokenPolygonOption;
+	}
+	delete window.drawTokenWallLine;
+	delete window.drawingTokenWallLineStart;
 	let target = $("#temp_overlay, #fog_overlay, #VTT, #black_layer, #capture_mouse");
 	target.css('cursor', '');
 	target.off('mousedown touchstart', drawing_mousedown);
 	target.off('mouseup touchend', drawing_mouseup);
 	target.off('mousemove touchmove', drawing_mousemove);
 	target.off('contextmenu', drawing_contextmenu);
+	target.off('dblclick', drawing_dblclick);
 	window.StoredWalls = [];
 	window.wallToStore = [];
 	window.selectedWalls = [];
@@ -3850,7 +3980,8 @@ function get_event_cursor_position(event, preventSnap = false) {
     }
 
 	if (!preventSnap && 
-		(window.DRAWFUNCTION === 'wall' || 
+		(window.DRAWFUNCTION === 'wall' ||
+			window.DRAWFUNCTION === 'token-wall-line' ||
 			window.DRAWFUNCTION == 'wall-door' || 
 			window.DRAWFUNCTION == 'wall-window') &&
 	    (window.DRAWSHAPE === '3pointRound' ||
@@ -3958,8 +4089,8 @@ function drawing_mousedown(e) {
 	window.DRAWTYPE = (data.from == 'vision_menu') ? 'light' : data.fill
 	window.DRAWCOLOR = data.background_color
 	window.DRAWLOCATION = data.location
-	window.DRAWSHAPE = window.drawAudioPolygon || window.drawTokenWallPolygon ? 'polygon' : data.shape;
-	window.DRAWFUNCTION = window.drawAudioPolygon ? 'audio-polygon' : window.drawTokenWallPolygon ? 'token-wall-polygon' : data.function;
+	window.DRAWSHAPE = window.drawAudioPolygon || window.drawTokenWallPolygon ? 'polygon' : window.drawTokenWallLine ? 'line' : data.shape;
+	window.DRAWFUNCTION = window.drawAudioPolygon ? 'audio-polygon' : window.drawTokenWallPolygon ? 'token-wall-polygon' : window.drawTokenWallLine ? 'token-wall-line' : data.function;
 	window.SNAP_WALLS = Boolean(data.snap_walls);
 	//these are used with walls or elevation tool
 	window.wallTop = data.wall_top_height;
@@ -3996,8 +4127,7 @@ function drawing_mousedown(e) {
 		window.DRAWCOLOR = "rgba(0, 0, 0, 0.5)"
 		window.DRAWTYPE = "filled"
 	}
-	else if(window.DRAWFUNCTION === "wall"){
-		// semi transparent black
+	else if(window.DRAWFUNCTION === "wall" || window.DRAWFUNCTION === "wall-type-convert"){
 		window.DRAWCOLOR = "rgba(0, 255, 0, 1)"
 		if(data.object_wall !== undefined)
 			window.DRAWCOLOR = "rgba(0, 180, 80, 1)"
@@ -4006,9 +4136,14 @@ function drawing_mousedown(e) {
 			window.DRAWTYPE = "filled"
 		window.LINEWIDTH = 6;
 	}
+	else if(window.DRAWFUNCTION === "token-wall-line"){
+		const token = window.TOKEN_OBJECTS[window.drawingTokenWallTokenId];
+		window.DRAWCOLOR = getTokenWallColor(token?.options.tokenWall);
+		window.DRAWTYPE = "filled";
+		window.LINEBLUR = 0;
+		window.LINEWIDTH = 6;
+	}
 	else if(window.DRAWFUNCTION === "wall-door-convert" || window.DRAWFUNCTION === "wall-door" || window.DRAWFUNCTION === "door-door-convert"){
-		// semi transparent black
-
 		window.HIDDENICONDOOR = data.hidden_icon
 		window.DRAWCOLOR = doorColors[$('#door_types').val()].closed
 		window.DRAWTYPE = (window.DRAWFUNCTION === "door-door-convert") ? 'border' : "filled"
@@ -4074,6 +4209,11 @@ function drawing_mousedown(e) {
 	
 	clear_wall_snap();
 	const [pointX, pointY] = get_event_cursor_position(e);
+	const clickCount = e.detail ?? e.originalEvent?.detail ?? 0;
+	if (window.DRAWFUNCTION === 'token-wall-line' && clickCount >= 2) {
+		finishTokenWallLineDrawing(e);
+		return;
+	}
 	if(window.DRAWSHAPE === "brush"){
 		window.BEGIN_MOUSEX = pointX
 		window.BEGIN_MOUSEY = pointY
@@ -4231,6 +4371,13 @@ function drawing_mousedown(e) {
 		window.MOUSEDOWN = true;
 		window.MOUSEMOVEWAIT = false;
 	}
+	else if (window.DRAWFUNCTION === "token-wall-line") {
+		const start = window.drawingTokenWallLineStart;
+		window.BEGIN_MOUSEX = start ? start.x : pointX;
+		window.BEGIN_MOUSEY = start ? start.y : pointY;
+		window.MOUSEDOWN = true;
+		window.MOUSEMOVEWAIT = false;
+	}
 	else if((window.DRAWFUNCTION == "wall" || window.DRAWFUNCTION == "wall-door" || window.DRAWFUNCTION == "wall-window") && window.wallToStore != undefined){
 		if(window.wallToStore.length>0) {
 			window.BEGIN_MOUSEX = window.wallToStore[2];
@@ -4253,6 +4400,13 @@ function drawing_mousedown(e) {
 	}
 
 
+}
+
+function drawing_dblclick(e) {
+	if (window.DRAWFUNCTION !== 'token-wall-line')
+		return;
+	e.preventDefault();
+	finishTokenWallLineDrawing(e);
 }
 
 
@@ -4302,6 +4456,15 @@ function drawing_mousemove(e) {
 		window.temp_context = window.temp_canvas.getContext("2d");
 	}
 	window.temp_context.filter = window.LINEBLUR != undefined ? `blur(${window.LINEBLUR}px)` : `none`;
+	if (window.DRAWFUNCTION === 'token-wall-line')
+		window.temp_context.filter = 'none';
+	if (!window.MOUSEDOWN && window.drawTokenWallLine && window.drawingTokenWallLineStart) {
+		clear_temp_canvas();
+		window.temp_context.filter = 'none';
+		const lineWidth = Math.min(window.LINEWIDTH, Math.max(window.LINEWIDTH/window.ZOOM/window.CURRENT_SCENE_DATA.scale_factor, 1));
+		drawLine(window.temp_context, window.drawingTokenWallLineStart.x, window.drawingTokenWallLineStart.y, mouseX, mouseY, window.DRAWCOLOR, lineWidth);
+		return;
+	}
 
 	if (window.MOUSEDOWN || window.DRAWSHAPE === "brush") {
 		if(window.DRAWFUNCTION != "measure" && !window.DRAGGING && window.DRAWSHAPE != "grid-brush")
@@ -4337,7 +4500,7 @@ function drawing_mousemove(e) {
 						3,
 						true);
 			}
-			else if(window.DRAWFUNCTION === "wall-eraser" || window.DRAWFUNCTION === "wall-height-convert" || window.DRAWFUNCTION === "wall-door-convert"  || window.DRAWFUNCTION == "wall-eraser-one" || window.DRAWFUNCTION === "door-door-convert"){
+			else if(window.DRAWFUNCTION === "wall-eraser" || window.DRAWFUNCTION === "wall-height-convert" || window.DRAWFUNCTION === "wall-type-convert" || window.DRAWFUNCTION === "wall-door-convert"  || window.DRAWFUNCTION == "wall-eraser-one" || window.DRAWFUNCTION === "door-door-convert"){
 				drawRect(window.temp_context,
 						window.BEGIN_MOUSEX,
 						window.BEGIN_MOUSEY,
@@ -4482,7 +4645,7 @@ function drawing_mousemove(e) {
 				}
 			}else{
 				let lineWidth = window.LINEWIDTH
-				if(window.DRAWFUNCTION == 'wall' || window.DRAWFUNCTION == 'wall-door' || window.DRAWFUNCTION == 'wall-window')
+				if(window.DRAWFUNCTION == 'wall' || window.DRAWFUNCTION == 'wall-door' || window.DRAWFUNCTION == 'wall-window' || window.DRAWFUNCTION == 'token-wall-line')
 					lineWidth = Math.min(window.LINEWIDTH, Math.max(window.LINEWIDTH/window.ZOOM/window.CURRENT_SCENE_DATA.scale_factor, 1));
 		
 				drawLine(window.temp_context,
@@ -4740,7 +4903,8 @@ function drawing_mouseup(e) {
 		window.DRAWFUNCTION === "select" || 
 		window.DRAWFUNCTION == "elev" || 
 		window.DRAWFUNCTION == "audio-polygon" ||
-		window.DRAWFUNCTION == "token-wall-polygon") && e.which !== 1 && !e.touches)
+		window.DRAWFUNCTION == "token-wall-polygon" ||
+		window.DRAWFUNCTION == "token-wall-line") && e.which !== 1 && !e.touches)
 	{
 		return;
 	}
@@ -4777,6 +4941,10 @@ function drawing_mouseup(e) {
 		 window.CURRENT_SCENE_DATA.scale_factor*window.CURRENT_SCENE_DATA.conversion,
 		 window.DRAWLOCATION];
 
+	if (window.DRAWFUNCTION === 'token-wall-line') {
+		saveTokenWallLine(e, mouseX, mouseY);
+		return;
+	}
 
 
 	if ((window.DRAWFUNCTION !== "select" && window.DRAWFUNCTION !== "measure") &&
@@ -5027,7 +5195,7 @@ function drawing_mouseup(e) {
 		sync_drawings();
 
 	}		
-	else if (window.DRAWFUNCTION === "wall-eraser" || window.DRAWFUNCTION === "wall-height-convert" || window.DRAWFUNCTION === "wall-door-convert"  || window.DRAWFUNCTION == "wall-eraser-one" || window.DRAWFUNCTION === "door-door-convert"){
+	else if (window.DRAWFUNCTION === "wall-eraser" || window.DRAWFUNCTION === "wall-height-convert" || window.DRAWFUNCTION === "wall-type-convert" || window.DRAWFUNCTION === "wall-door-convert"  || window.DRAWFUNCTION == "wall-eraser-one" || window.DRAWFUNCTION === "door-door-convert"){
 		let walls = window.DRAWINGS.filter(d => (d[1] == "wall" && d[0].includes("line")));
 		let rectLine = {
 			rx: window.BEGIN_MOUSEX,
@@ -5041,6 +5209,8 @@ function drawing_mouseup(e) {
 		let redoArray = [];
 		for(let i=0; i<walls.length; i++){
 			if(!doorColorsArray.includes(walls[i][2]) && window.DRAWFUNCTION === "door-door-convert")
+				continue;
+			if(doorColorsArray.includes(walls[i][2]) && window.DRAWFUNCTION === "wall-type-convert")
 				continue;
 			let wallInitialScale = walls[i][8];
 			let scale_factor = window.CURRENT_SCENE_DATA.scale_factor != undefined ? window.CURRENT_SCENE_DATA.scale_factor : 1;
@@ -5122,7 +5292,7 @@ function drawing_mouseup(e) {
 
 
 			if(fullyInside || (!onePixel && (left != false || right != false || top != false || bottom != false))){
-				if(window.DRAWFUNCTION == "wall-eraser-one" || window.DRAWFUNCTION === "door-door-convert" || window.DRAWFUNCTION == 'wall-height-convert'){
+				if(window.DRAWFUNCTION == "wall-eraser-one" || window.DRAWFUNCTION === "door-door-convert" || window.DRAWFUNCTION == 'wall-height-convert' || window.DRAWFUNCTION == 'wall-type-convert'){
 					fullyInside = true;
 				}
 				let wallColor;
@@ -5134,12 +5304,7 @@ function drawing_mouseup(e) {
 					if(window.DRAWINGS[j][1] == ("wall") && window.DRAWINGS[j][0] == ("line") && window.DRAWINGS[j][3] == walls[i][3] && window.DRAWINGS[j][4] == walls[i][4] && window.DRAWINGS[j][5] == walls[i][5] && window.DRAWINGS[j][6] == walls[i][6]){
 						
 						let doorButton = $(`.door-button[data-x1='${window.DRAWINGS[j][3]}'][data-y1='${window.DRAWINGS[j][4]}'][data-x2='${window.DRAWINGS[j][5]}'][data-y2='${window.DRAWINGS[j][6]}']`);
-
-						let wallId = doorButton.attr('data-id');
-					
-						if(window.TOKEN_OBJECTS[wallId]){						
-							window.TOKEN_OBJECTS[wallId].delete(true)				
-						}	
+				
 						if(doorButton){
 							doorButton.remove();
 						}		
@@ -5155,7 +5320,18 @@ function drawing_mouseup(e) {
 							window.DRAWINGS[j][11] = window.wallTop;
 							undoArray.push([...window.DRAWINGS[j]]);
 							break;
-						}
+						} else if(window.DRAWFUNCTION == 'wall-type-convert'){
+							redoArray.push([...window.DRAWINGS[j]]);
+							window.DRAWINGS[j][2] = window.DRAWCOLOR;
+							undoArray.push([...window.DRAWINGS[j]]); 
+							break;
+						} 
+
+						let wallId = doorButton.attr('data-id');						
+						if(window.TOKEN_OBJECTS[wallId]){						
+							window.TOKEN_OBJECTS[wallId].delete(true)				
+						}	
+						
 						wallColor = window.DRAWINGS[j][2];
 						wallWidth = window.DRAWINGS[j][7];
 						wallHidden = window.DRAWINGS[j][9];
@@ -5490,7 +5666,7 @@ function drawing_mouseup(e) {
 						top: `${parseFloat(midY) - 25}px`,
 						id: newId
 					};
-					window.ScenesHandler.create_update_token(options, noScale=true)
+					create_update_token(options, noScale=true)
 					window.TOKEN_OBJECTS[tokenId].delete();
 					window.selectedWalls[i].tokenId = newId;
 				}
@@ -5594,6 +5770,21 @@ function drawing_contextmenu(e) {
 		else{
 			// cancel polygon if on last point
 			clear_temp_canvas();
+			if (window.DRAWFUNCTION === 'token-wall-polygon' && (window.drawingTokenPolygonOption ?? 'tokenWallPoly') === 'tokenWallPoly') {
+				delete window.drawingTokenWallTokenId;
+				delete window.drawTokenWallPolygon;
+				delete window.drawingTokenPolygonOption;
+				window.MOUSEDOWN = false;
+				window.BEGIN_MOUSEX = [];
+				window.BEGIN_MOUSEY = [];
+				clearTokenWallPreview();
+				if (e.data) {
+					const drawData = get_draw_data(e.data.clicked, e.data.menu);
+					window.DRAWSHAPE = drawData.shape;
+					window.DRAWFUNCTION = drawData.function;
+					$("#capture_mouse").css("z-index", drawData.function === 'select' ? '25' : '50');
+				}
+			}
 		}
 	}	
 	else if (window.DRAWSHAPE === "3pointRect") {
@@ -5926,6 +6117,7 @@ function handle_drawing_button_click() {
 		target.on('mouseup touchend',  data, drawing_mouseup);
 		target.on('mousemove touchmove', data, drawing_mousemove);
 		target.on('contextmenu', data, drawing_contextmenu);
+		target.on('dblclick', data, drawing_dblclick);
 		
 	})
 	$("#door_types").click(function(){
@@ -6414,7 +6606,7 @@ function bucketFill(ctx, mouseX, mouseY, fogStyle = 'rgba(0,0,0,0)', fogType = 0
 	if(window.PARTICLE == undefined){
 		initParticle(new Vector(200, 200), 1);
 	}
-
+	ctx.save();
 	let fog = true;
   	particleUpdate(mouseX, mouseY); // moves particle
 	
@@ -6437,7 +6629,10 @@ function bucketFill(ctx, mouseX, mouseY, fogStyle = 'rgba(0,0,0,0)', fogType = 0
 	const scaleFactor = window.CURRENT_SCENE_DATA.scale_factor ?? 1;
 	const scaledMouseX = mouseX * scaleFactor;
 	const scaledMouseY = mouseY * scaleFactor;
-
+	const colorValues = fogStyle
+				.replace(/\s+/g, '')
+				.match(/^rgba?\((\d{1,3}\.?\d*),(\d{1,3}\.?\d*),(\d{1,3}\.?\d*)(?:,([01]?\.?\d*))?\)$/i);
+	const isBlack = colorValues && parseInt(colorValues[1]) === 0 && parseInt(colorValues[2]) === 0 && parseInt(colorValues[3]) === 0;
 	if (distance1 != 0) {
 		drawCircle(bucketFillCtx, scaledMouseX, scaledMouseY, distance1 * scaleFactor, fogStyle, true, 0);
 	}
@@ -6484,10 +6679,12 @@ function bucketFill(ctx, mouseX, mouseY, fogStyle = 'rgba(0,0,0,0)', fogType = 0
 			scaleChecked: window.CURRENT_SCENE_DATA.scale_factor
 		}
 	}
-
-	ctx.globalCompositeOperation = 'lighten';
+	if(isBlack)
+		ctx.globalCompositeOperation = 'hard-light';
+	else
+		ctx.globalCompositeOperation = 'lighten';
 	ctx.drawImage(window.offScreenCombine, 0, 0);
-
+	ctx.restore();
 
 }
 
@@ -6683,26 +6880,14 @@ function savePolygon(e) {
 	}
 	else if(window.DRAWFUNCTION === 'token-wall-polygon'){
 		const token = window.TOKEN_OBJECTS[window.drawingTokenWallTokenId];
-		const left = parseFloat(token.options.left);
-		const top = parseFloat(token.options.top);
-		const relativePoints = polygonPoints.map(point => {
-			return { 
-				x: point.x - parseFloat(left),
-				y: point.y - parseFloat(top)
-			};
-		});
-		token.options[window.drawingTokenPolygonOption ?? 'tokenWallPoly'] = {
-			origImageSize: token.options.imageSize ?? 1,
-			origRot: token.options.rotation ?? 0,
-			origScale: window.CURRENT_SCENE_DATA.scale_factor ?? 1,
-			origSize: token.options.size,
-			relativePoints
+		const polygon = createTokenWallPolygon(token, polygonPoints);
+		const option = window.drawingTokenPolygonOption ?? 'tokenWallPoly';
+		if (option === 'tokenWallPoly') {
+			appendTokenWallPolygon(token, polygon);
+		} else {
+			token.options[option] = polygon;
 		}
-
 		token.place_sync_persist();
-		delete window.drawingTokenWallTokenId
-		delete window.drawTokenWallPolygon
-		delete window.drawingTokenPolygonOption;
 		do_check_token_visibility();
 	}
 	else{
@@ -6727,11 +6912,107 @@ function savePolygon(e) {
 
 	if (window.DRAWFUNCTION === "draw" || window.DRAWFUNCTION === 'elev') {
 		sync_drawings();
-	} else {
+	} else if(window.DRAWFUNCTION === "hide" || window.DRAWFUNCTION === "reveal") {
 		sync_fog();
+	} else if(window.DRAWFUNCTION === 'token-wall-polygon'){
+		const continueDrawing = (window.drawingTokenPolygonOption ?? 'tokenWallPoly') === 'tokenWallPoly' && (e.shiftKey || shiftHeld);
+		if (!continueDrawing) {
+			delete window.drawingTokenWallTokenId
+			delete window.drawTokenWallPolygon
+			delete window.drawingTokenPolygonOption;
+			clearTokenWallPreview();
+		} else{
+			drawTokenWallPreview(window.drawingTokenWallTokenId);
+		}
 	}
 	window.BEGIN_MOUSEX = [];
 	window.BEGIN_MOUSEY = [];
+}
+
+function createTokenWallPolygon(token, polygonPoints, isLine = false) {
+	const relativePoints = polygonPoints.map(point => ({
+		x: point.x - parseFloat(token.options.left),
+		y: point.y - parseFloat(token.options.top)
+	}));
+	return {
+		origImageSize: token.options.imageSize ?? 1,
+		origRot: token.options.rotation ?? 0,
+		origScale: window.CURRENT_SCENE_DATA.scale_factor ?? 1,
+		origSize: token.options.size,
+		...(isLine ? { isLine: true } : {}),
+		relativePoints
+	};
+}
+
+function appendTokenWallPolygon(token, polygon) {
+	const existingPolygons = token.options.tokenWallPoly;
+	token.options.tokenWallPoly = existingPolygons == undefined
+		? [polygon]
+		: Array.isArray(existingPolygons)
+			? [...existingPolygons, polygon]
+			: [existingPolygons, polygon];
+}
+
+function finishTokenWallLineDrawing(e) {
+	delete window.drawingTokenWallTokenId;
+	delete window.drawTokenWallLine;
+	delete window.drawingTokenPolygonOption;
+	delete window.drawingTokenWallLineStart;
+	window.MOUSEDOWN = false;
+	window.BEGIN_MOUSEX = [];
+	window.BEGIN_MOUSEY = [];
+	clear_temp_canvas();
+	clearTokenWallPreview();
+	if (e.data) {
+		const drawData = get_draw_data(e.data.clicked, e.data.menu);
+		window.DRAWSHAPE = drawData.shape;
+		window.DRAWFUNCTION = drawData.function;
+		$("#capture_mouse").css("z-index", drawData.function === 'select' ? '25' : '50');
+	}
+}
+
+function saveTokenWallLine(e, mouseX, mouseY) {
+	const tokenId = window.drawingTokenWallTokenId;
+	const token = window.TOKEN_OBJECTS[tokenId];
+	if (!token) {
+		console.error(`Unable to save token wall line: token ${tokenId} is no longer available.`);
+		finishTokenWallLineDrawing(e);
+		return;
+	}
+	if (token.options.tokenStyleSelect === 'roof') {
+		finishTokenWallLineDrawing(e);
+		return;
+	}
+	const end = { x: mouseX, y: mouseY };
+	const storedStart = window.drawingTokenWallLineStart;
+	const mouseDownStart = { x: window.BEGIN_MOUSEX, y: window.BEGIN_MOUSEY };
+	const start = storedStart || (mouseDownStart.x !== end.x || mouseDownStart.y !== end.y ? mouseDownStart : undefined);
+	if (!start) {
+		window.drawingTokenWallLineStart = end;
+		window.MOUSEDOWN = false;
+		window.BEGIN_MOUSEX = [];
+		window.BEGIN_MOUSEY = [];
+		clear_temp_canvas();
+		return;
+	}
+
+	if (start.x !== end.x || start.y !== end.y) {
+		appendTokenWallPolygon(token, createTokenWallPolygon(token, [start, end], true));
+		if (window.visionBlockingTokenCache?.[tokenId] != undefined)
+			delete window.visionBlockingTokenCache[tokenId];
+		token.place_sync_persist();
+		do_check_token_visibility();
+		drawTokenWallPreview(tokenId);
+	}
+
+	if (e.shiftKey || shiftHeld)
+		window.drawingTokenWallLineStart = end;
+	else
+		delete window.drawingTokenWallLineStart;
+	window.MOUSEDOWN = false;
+	window.BEGIN_MOUSEX = [];
+	window.BEGIN_MOUSEY = [];
+	clear_temp_canvas();
 }
 
 function joinPointsArray(pointsX, pointsY) {
@@ -7324,7 +7605,14 @@ function init_walls_menu(buttons){
 				 	Height Convert
 			</button>
 		</div>`);
-			const wallBaseDesc = `Sets the elevation of the base of the wall. 
+	const wallTypeConvertDesc = `Changes the type of all regular walls in a selected area to be standard or object walls based on if the object wall toggle is enabled.`
+	wall_menu.append(
+		`<div class='ddbc-tab-options--layout-pill menu-option' data-desc="${wallTypeConvertDesc}">
+			<button id='draw_height_convert' class='drawbutton menu-option  ddbc-tab-options__header-heading'
+				data-shape='rect' data-function="wall-type-convert" data-unique-with="draw">
+					Object/Std Conv
+		</div>`);
+	const wallBaseDesc = `Sets the elevation of the base of the wall. 
 Any token with elevation below this height will be able to see under the wall.
 When left blank it is treated as negative infinity, preventing tokens from seeing under the wall.`
 	wall_menu.append(`<div class='wall-input menu-subtitle' data-desc='${wallBaseDesc}'>Wall Base</div>`);
@@ -8869,6 +9157,8 @@ function clip_circle_with_polygon(ctx, x, y, radius, color, polygon, tokenOption
 }
 
 function redraw_light(darknessMoved = false, limitActiveRays = 0) {
+	if(window.LOADING)
+		return;
 	const canvasWidth = getSceneMapSize().sceneWidth;
 	const canvasHeight = getSceneMapSize().sceneHeight;
     if(window.rayContext == undefined){

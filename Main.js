@@ -109,7 +109,12 @@ const throttleRedrawAfterZoom = throttle((sceneContainer = $('#scene_map_contain
 
 }, 150)
 
-
+function update_token_drag_handles() {
+	forSelTokens((token, id) => {
+		const sceneToken = $(`div.token[data-id='${id}']`);
+		sceneToken.toggleClass('token-small-drag-target', token.options.size * window.ZOOM < 6);
+	})
+}
 /**
  * Changes the zoom level.
  * @param {Number} newZoom new zoom value
@@ -144,6 +149,7 @@ function change_zoom(newZoom, x, y, reset = false) {
 	})
 	debounce_font_change();	
 	set_default_vttwrapper_size();
+	requestAnimationFrame(update_token_drag_handles);
 	if(reset != true){
 		$(window).scrollLeft(pageX);
 		$(window).scrollTop(pageY);	
@@ -151,7 +157,11 @@ function change_zoom(newZoom, x, y, reset = false) {
 	else {
 		//this was changed from scrollIntoView to calculate the center and scrollTo as if loaded in an iframe it would scroll the parent window in firefox
 		const sceneMap = $("#scene_map")[0];
-
+		if(!sceneMap){
+			noisy_log(0, "sceneMap not found, skipping zoom reset");
+			console.groupEnd();
+			return;
+		}
 		const rect = sceneMap.getBoundingClientRect();
 		const sceneMapCenterX = Math.round(rect.left + rect.width / 2 + window.scrollX);
 		const sceneMapCenterY = Math.round(rect.top + rect.height / 2 + window.scrollY);
@@ -161,7 +171,6 @@ function change_zoom(newZoom, x, y, reset = false) {
 			scrollX += get_sidebar_width() / 2 // offset by half the sidebar width so the scene centers in the visible area
 		window.scrollTo({ left: scrollX, top: scrollY, behavior: 'auto' });			
 	}
-
 
 	$(".peerCursorPosition").css("transform", "scale(" + 1/window.ZOOM + ")");
 	if($('#projector_zoom_lock.enabled > [class*="is-active"]').length>0 && window.DM)
@@ -770,10 +779,10 @@ function should_use_iframes_for_monsters() {
 
 
 
-async function popout_all_selected_token_stat(){
+async function popout_all_selected_token_stat(selectedTokens) {
 	const fetchMonsters =[];
 	const tokens = [];
-	forSelTokens((token) => {
+	const getTokensToFetch = (token) => {
 		if (token.options.statBlock) {
 			const {pcURL} = token.getCustomPcUrl();
 			if (pcURL) return;
@@ -783,7 +792,17 @@ async function popout_all_selected_token_stat(){
 		}
 		tokens.push(token);
 
-	})
+	};
+	if(!selectedTokens){
+		forSelTokens((token) =>{
+			getTokensToFetch(token)
+		});
+	} else{
+		Object.values(selectedTokens).forEach((token) => {
+			getTokensToFetch(token)
+		});
+	}
+
 	const promiseMonsters = new Promise((resolve) => {
 		fetch_and_cache_monsters(fetchMonsters, function () {
 			resolve();
@@ -813,33 +832,126 @@ async function popout_all_selected_token_stat(){
 			const isPcTempalate = container.find('.dnd-sheet');
 			const width = isPcTempalate.length > 0 ? 800 : undefined;
 			popoutWindow(windowName, container.find(".avtt-stat-block-container"), width);
-			const popoutBody = $(window.childWindows[windowName].document).find("body");
-			const popoutStatBlock = popoutBody.find(".avtt-stat-block-container").first();
-			popoutStatBlock.find("span.hideme").parent().parent().hide();
-			if(popoutStatBlock.find('.dnd-sheet').length > 0){
-				const noteId = popoutStatBlock.attr('data-stat-id') || token.options.statBlock;
-				window.JOURNAL.bindDndSheetTemplateEvents(noteId, popoutStatBlock, popoutBody, {tokenId: token.options.id, showControls: false});
-			}
-			$(window.childWindows[windowName].document).find(".avtt-roll-button").on("contextmenu", function (contextmenuEvent) {
-				$(window.childWindows[windowName].document).find("body").append($("div[role='presentation']").clone(true, true));
-				let popoutContext = $(window.childWindows[windowName].document).find(".dcm-container");
-				let maxLeft = window.childWindows[windowName].innerWidth - popoutContext.width();
-				let maxTop = window.childWindows[windowName].innerHeight - popoutContext.height();
-				if (parseInt(popoutContext.css("left")) > maxLeft) {
-					popoutContext.css("left", maxLeft)
-				}
-				if (parseInt(popoutContext.css("top")) > maxTop) {
-					popoutContext.css("top", maxTop)
-				}
-				$(window.childWindows[windowName].document).find("div[role='presentation']").on("click", function (clickEvent) {
-					$(window.childWindows[windowName].document).find("div[role='presentation']").remove();
-				});
-				$(".dcm-backdrop").remove();
-			});
+			store_popout_stat_block(windowName, token);
+			bind_popout_stat_block_events(windowName, token.options.id);
 			close_player_monster_stat_block();
 		});
 	});
 
+}
+
+function store_popout_stat_block(windowName, token){
+	const currentPopouts = JSON.parse(localStorage.getItem('popout_stat_blocks')) || {};
+	currentPopouts[windowName] = token;
+	localStorage.setItem('popout_stat_blocks', JSON.stringify(currentPopouts));
+}
+
+function clear_popout_stat_block(windowName){
+	const currentPopouts = JSON.parse(localStorage.getItem('popout_stat_blocks')) || {};
+	delete currentPopouts[windowName];
+	localStorage.setItem('popout_stat_blocks', JSON.stringify(currentPopouts));
+}
+
+function clear_all_popout_stat_blocks(){
+	localStorage.removeItem('popout_stat_blocks');
+}
+
+function bind_popout_stat_block_events(windowName, tokenId){
+	const popoutWindow = window.childWindows[windowName];
+	if(!popoutWindow || popoutWindow.closed)
+		return;
+
+	const popoutBody = $(popoutWindow.document).find("body");
+	const popoutStatBlock = popoutBody.find(".avtt-stat-block-container").first();
+	if(popoutStatBlock.length === 0)
+		return;
+
+	popoutStatBlock.find("span.hideme").parent().parent().hide();
+	if(window.TOKEN_OBJECTS?.[tokenId] || window.all_token_objects?.[tokenId])
+		inject_statblock_buff_dropdown(popoutBody, tokenId);
+
+	if(popoutStatBlock.find('.dnd-sheet').length > 0){
+		const token = window.TOKEN_OBJECTS?.[tokenId] || window.all_token_objects?.[tokenId];
+		const noteId = popoutStatBlock.attr('data-stat-id') || token?.options?.statBlock;
+		window.JOURNAL.bindDndSheetTemplateEvents(noteId, popoutStatBlock, popoutBody, {tokenId, showControls: false});
+	}
+
+	const getRollContext = () => {
+		const token = window.TOKEN_OBJECTS?.[tokenId] || window.all_token_objects?.[tokenId];
+		return {
+			displayName: token ? (token.options?.revealname === true ? token.options.name : '') : popoutStatBlock.find(".mon-stat-block__name-link").text(),
+			creatureAvatar: token?.options?.imgsrc
+		};
+	};
+	const rollButtons = popoutBody.find(".avtt-roll-button");
+	rollButtons.off('pointerdown.click touchstart.click').on('pointerdown.click touchstart.click', function(clickEvent){
+		if(clickEvent.button === 2) return;
+		clickEvent.preventDefault();
+		clickEvent.stopPropagation();
+		clickEvent.stopImmediatePropagation();
+		const {displayName, creatureAvatar} = getRollContext();
+		roll_button_clicked(clickEvent, displayName, creatureAvatar, "monster", tokenId);
+	});
+	rollButtons.off("contextmenu")
+		.on("contextmenu", function(contextmenuEvent){
+			const {displayName, creatureAvatar} = getRollContext();
+			roll_button_contextmenu_handler(contextmenuEvent, displayName, creatureAvatar, "monster", tokenId);
+		})
+		.on("contextmenu.popoutMenu", function(){
+			const popoutDocument = popoutWindow.document;
+			$(popoutDocument).find("body").append($("div[role='presentation']").clone(true, true));
+			const popoutContext = $(popoutDocument).find(".dcm-container");
+			const maxLeft = popoutWindow.innerWidth - popoutContext.width();
+			const maxTop = popoutWindow.innerHeight - popoutContext.height();
+			if(parseInt(popoutContext.css("left")) > maxLeft)
+				popoutContext.css("left", maxLeft);
+			if(parseInt(popoutContext.css("top")) > maxTop)
+				popoutContext.css("top", maxTop);
+			$(popoutDocument).find("div[role='presentation']").on("click", function(clickEvent){
+				if (clickEvent.target !== clickEvent.currentTarget) return;
+				$(popoutDocument).find("div[role='presentation']").remove();
+			});
+			$(popoutDocument).find(".dcm-roll-button").on("click", function(){
+				$(popoutDocument).find("div[role='presentation']").remove();
+			});
+			$(".dcm-backdrop").remove();
+		});
+	return;
+}
+function restore_popout_stat_blocks(){
+	const storedPopouts = JSON.parse(localStorage.getItem('popout_stat_blocks') || '{}');
+	const newTokens = [];
+	for(const [windowName, storedToken] of Object.entries(storedPopouts)){
+		const popoutWindow = window.open('', windowName);
+		if(!popoutWindow || popoutWindow.closed){
+			clear_popout_stat_block(windowName);
+			continue;
+		}
+
+		const popoutStatBlock = $(popoutWindow.document).find(".avtt-stat-block-container").first();
+		if(popoutWindow.document.title !== windowName && popoutStatBlock.length === 0){
+			popoutWindow.close();
+			clear_popout_stat_block(windowName);
+			continue;
+		}
+
+		const tokenOptions = storedToken?.options || storedToken;
+		if(!tokenOptions || typeof tokenOptions !== 'object' || !tokenOptions.id){
+			popoutWindow.close();
+			clear_popout_stat_block(windowName);
+			continue;
+		}
+
+		window.childWindows[windowName] = popoutWindow;
+		popoutWindow.onbeforeunload = function(){
+			closePopout(windowName);
+		};
+		const token = new Token(JSON.parse(JSON.stringify(tokenOptions)));
+		newTokens.push(token);
+		window.all_token_objects = window.all_token_objects || {};
+		window.all_token_objects[token.options.id] = token;	
+	}
+	popout_all_selected_token_stat(newTokens);
 }
 function open_selected_token_stat() {
 	const selectedTokens = window.CURRENTLY_SELECTED_TOKENS;
@@ -851,6 +963,11 @@ function open_selected_token_stat() {
 	const allowedToOpen = window.DM || isPlayerToken || token.options.player_owned;
 	if(!allowedToOpen)
 		return;
+	const currentlyOpen = $(`#resizeDragMon:not(.hideMon) .avtt-stat-block-container[data-token-id="${token.options.id}"], #sheet iframe[data-sheet_url="${token.options.sheet}"]`);
+	if(currentlyOpen.length > 0){
+		currentlyOpen.closest('.moveableWindow').find('#monster_close_title_button, #player_close_title_button, .title_bar_close_button').click();
+		return;
+	};
 	if (isPlayerToken) {
 		open_player_sheet(token.options.sheet, undefined, token.options.name);
 	}
@@ -1068,30 +1185,8 @@ function build_draggable_monster_window(tokenId, bringToFront=true) {
 		let name = $("#resizeDragMon .avtt-stat-block-container .mon-stat-block__name-link").text();
 		const windowName = `${token?.options?.name ? token.options.name : name}_${tokenId ? tokenId : ''}`.replaceAll(/(\r\n|\n|\r)/gi, "").trim();	
 		popoutWindow(windowName, $("#resizeDragMon .avtt-stat-block-container"), $("#resizeDragMon").width(), $("#resizeDragMon").height());
-		const popoutBody = $(window.childWindows[windowName].document).find("body");
-		const popoutStatBlock = popoutBody.find(".avtt-stat-block-container").first();
-		// the clone's handlers still point at the original window's element, so build a fresh one
-		inject_statblock_buff_dropdown(popoutBody, tokenId);
-		if(popoutStatBlock.find('.dnd-sheet').length > 0){
-			const noteId = popoutStatBlock.attr('data-stat-id') || token?.options?.statBlock;
-			window.JOURNAL.bindDndSheetTemplateEvents(noteId, popoutStatBlock, popoutBody, {tokenId, showControls: false});
-		}
-		$(window.childWindows[windowName].document).find(".avtt-roll-button").on("contextmenu", function (contextmenuEvent) {
-			$(window.childWindows[windowName].document).find("body").append($("div[role='presentation']").clone(true, true));
-			let popoutContext = $(window.childWindows[windowName].document).find(".dcm-container");
-			let maxLeft = window.childWindows[windowName].innerWidth - popoutContext.width();
-			let maxTop = window.childWindows[windowName].innerHeight - popoutContext.height();
-			if(parseInt(popoutContext.css("left")) > maxLeft){
-				popoutContext.css("left", maxLeft)
-			}
-			if(parseInt(popoutContext.css("top")) > maxTop){
-				popoutContext.css("top", maxTop)
-			}
-			$(window.childWindows[windowName].document).find("div[role='presentation']").on("click", function (clickEvent) {
-				$(window.childWindows[windowName].document).find("div[role='presentation']").remove();
-			});
-			$(".dcm-backdrop").remove();
-		});
+		store_popout_stat_block(windowName, token);
+		bind_popout_stat_block_events(windowName, tokenId);
 		monster_close_title_button.click();
 	});
 	container.addClass("moveableWindow");
@@ -3086,6 +3181,7 @@ function init_help_menu() {
 						<li><a href="#tab10">Quick Start</a></li>
 						<li><a href="#tab11">In-person tools</a></li>
 						<li><a href="#tab12">Performance Suggestions</a></li>
+						<li><a href="#tab13">Discord Integration</a></li>
 						<!-- some unused numbers here for more tabs -->
 						<li><a href="#tab21">Get Help</a></li>		
 						<li><a href="#tab22">Compatible Tools</a></li>
@@ -3261,6 +3357,10 @@ function init_help_menu() {
 							<dd>Paste Selected Tokens/Walls</dd>
 						</dl>
 						<dl>
+						<dt>${getModKeyName()}+${getShiftKeyName()}+V</dt>
+							<dd>Paste clipboard text as token note on scene</dd>
+						</dl>
+						<dl>
 							<dt>${getShiftKeyName()}+L</dt>
 							<dd>Enable/Disable locked token interation (DM only)</dd>
 						</dl>
@@ -3378,6 +3478,28 @@ function init_help_menu() {
 						<iframe width="560" height="315" src="https://www.youtube-nocookie.com/embed/videoseries?list=PLW0tvNe3gIM00xQCReTWi8CPrXBJyDQmG&rel=0" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>
 					</div> 
 					-->
+					<div id="tab13" style="padding: 10px 15px; line-height: 1.6;">
+						<h3>Discord Webhook Integration</h3>
+						<p>AboveVTT can automatically relay dice rolls, character actions, and tabletop chat to your Discord server using standard incoming webhooks.</p>
+
+						<h4>Channel Routing</h4>
+						<ul>
+							<li><strong>Player Log (#player-log):</strong> Receives public player rolls, public DM rolls, and in-character chat. Secret DM rolls and private whispers are <em>never</em> sent here.</li>
+							<li><strong>DM Log (#dm-log):</strong> A private channel for the DM. Receives secret rolls ("To Self" / "To DM"), private whispers (<code>/w</code>), and optional mirrored public rolls for a complete session ledger.</li>
+							<li><strong>Send To Everyone:</strong> If you roll a secret roll as the DM, clicking <em>"Send To Everyone"</em> in the game log will broadcast it to <code>#player-log</code> with a <code>📢 [Revealed]</code> tag!</li>
+						</ul>
+
+						<h4>How to Create Webhooks in Discord (3 Steps)</h4>
+						<ol>
+							<li>In your Discord server, hover over your channel (e.g. <code>#player-log</code>) and click the <strong>Gear icon (Edit Channel)</strong>.</li>
+							<li>Click <strong>Integrations</strong> on the left, then click <strong>Webhooks</strong> &rarr; <strong>New Webhook</strong>.</li>
+							<li>Give it a name (e.g. <em>AboveVTT Game Log</em>), click <strong>Copy Webhook URL</strong>, and paste it into AboveVTT settings under <strong>Discord Integration &rarr; Edit</strong>. Repeat for <code>#dm-log</code>!</li>
+						</ol>
+						<p>For more details, see the official <a href="https://support.discord.com/hc/en-us/articles/228383668-Intro-to-Webhooks" target="_blank" style="text-decoration: underline; color: -webkit-link;">Discord Intro to Webhooks Guide</a>.</p>
+
+						<h4>Campaign vs Global Settings</h4>
+						<p>By default, <strong>Use Across All Campaigns</strong> is set to <em>Global</em>, allowing all your campaigns to share the same Discord webhook configuration. If you run multiple campaigns with distinct Discord servers or channels, switch this toggle to <strong>This Campaign</strong> to store independent webhook settings for each campaign.</p>
+					</div>
 					<div id="tab21">
 						AboveVTT is an open source project. The developers build it in their free time, and rely on users to report and troubleshoot bugs. If you're experiencing a bug, here are a few options: 
 						<ul id="help-error-container">
@@ -3401,6 +3523,17 @@ function init_help_menu() {
 								<span class='compatible-tool-title'>Dungeon Alchemist</span>
 							</a>
 							<span class='compatible-tool-desc'>An AI-powered map-making application that enables you to make high-quality content fast! Export maps as a UVTT file to import maps, light and walls into AboveVTT.</span>
+						</div>
+						<div class='help-compatible-tool'>
+							<a href='https://maps.wrpgmaps.com/' target="_blank">
+								<img class='compatible-tool-icon wrpg-icon' src='https://cdn.shopify.com/s/files/1/0823/8691/1561/files/Black_counture2_x320.png?v=1762448203'/>
+								<span class='compatible-tool-title'>WRPG Maps</span>
+							</a>
+							<span class='compatible-tool-desc'>WRPG Maps keeps your battle maps ready for your virtual tabletop.
+								<br><br>• Upload a map picture, or a Universal VTT file (.dd2vtt, .uvtt, .df2vtt) with its walls.
+								<br>• Draw walls, doors, windows and lights in the free editor. With a WRPG membership, the walling assistant can draw them for you.
+								<br>• Download an importable '.abovevtt' file for scenes hosted on WRPG MAPS, or as Universal VTT files.
+							</span>
 						</div>
 					</div>
 
@@ -4265,6 +4398,8 @@ function removeFromPopoutWindow(name, selector){
 	return childWindows[name];
 }
 function closePopout(name){
+	clear_popout_stat_block(name);
+	window.JOURNAL?.clear_popout_note(name);
 	if(childWindows[name]){
 		childWindows[name].close();
 		delete childWindows[name];

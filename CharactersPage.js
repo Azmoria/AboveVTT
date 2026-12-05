@@ -606,8 +606,8 @@ function init_character_list_page_without_avtt() {
           });
           $('#combat_carousel_container').remove();
           setTimeout(function(){
-            $(".builder-sections-sheet-icon").off().on("click", function(){
-              window.location.href = `https://www.dndbeyond.com${$(".builder-sections-sheet-icon").attr("href")}?abovevtt=true`;
+            $(".builder-sections-sheet-icon, [class*=\"styles_characterSheetIcon\"][href*=\"?abovevtt=true\"]").off().on("click", function(){
+              window.location.href = `https://www.dndbeyond.com${$(".builder-sections-sheet-icon, [class*=\"styles_characterSheetIcon\"][href*=\"?abovevtt=true\"]").attr("href")}?abovevtt=true`;
             });
           }, 1000)
         }
@@ -668,9 +668,9 @@ function inject_dice_roll(element, clear=true) {
     noisy_log("inject_dice_roll updatedInnerHtml", updatedInnerHtml);
     element.append(updatedInnerHtml);
   }
+  const allRollButtons = element.find(".integrated-dice__container, .ddb-note-roll");
 
-
-  element.find(".integrated-dice__container, .ddb-note-roll").off('pointerdown.avttRoll touchstart.avttRoll').on('pointerdown.avttRoll touchstart.avttRoll', function(clickEvent) {
+  allRollButtons.off('pointerdown.avttRoll touchstart.avttRoll').on('pointerdown.avttRoll touchstart.avttRoll', function(clickEvent) {
     if (clickEvent.button === 2) return;
     clickEvent.preventDefault();
     clickEvent.stopPropagation();
@@ -688,7 +688,13 @@ function inject_dice_roll(element, clear=true) {
     }
    
   });
-  element.find(`.integrated-dice__container, .ddb-note-roll`).off('contextmenu.rpg-roller').on('contextmenu.rpg-roller', function(e){
+  allRollButtons.off('click.prevent').on('click.prevent', function(clickEvent) {
+    if (clickEvent.button === 2) return;
+    clickEvent.preventDefault();
+    clickEvent.stopPropagation();
+    clickEvent.stopImmediatePropagation();
+  });
+  allRollButtons.off('contextmenu.rpg-roller').on('contextmenu.rpg-roller', function(e){
       e.stopPropagation();
       e.preventDefault();
       let rollData = {}
@@ -1846,7 +1852,8 @@ function observe_character_sheet_changes(documentToObserve) {
               .ct-character-sheet__inner button.avtt-roll-button,
               .ct-sidebar__inner .integrated-dice__container,
               .ct-sidebar__inner .avtt-roll-button,
-              .ct-sidebar__inner .avtt-aoe-button{
+              .ct-sidebar__inner .avtt-aoe-button,
+              .ct-character-sheet__inner .rollable-snippet-title{
                   /* lifted from DDB encounter stat blocks  */
                   color: var(--theme-contrast, #b43c35) !important;
                   background: transparent !important;
@@ -1857,6 +1864,10 @@ function observe_character_sheet_changes(documentToObserve) {
                   font-family: Roboto Condensed,Open Sans,Helvetica,sans-serif;
                   letter-spacing: 1px;
                   padding: 1px 4px 0;  
+              }
+              .rollable-snippet-title {
+                  width: fit-content;
+                  margin-left: 1px;
               }
               .ct-sidebar__inner [class*="GameLogEntries"] [class*="Message-Collapsed-Other-Flex"] .avtt-roll-button{
                 color: #3f3f3f !important;

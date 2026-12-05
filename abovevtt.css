@@ -1031,7 +1031,10 @@ select#doorTypeSelectUVTT{
   transform: scale(var(--scene-scale));
   pointer-events: none;
   z-index: 20;
+  backdrop-filter: blur(0px); /*fixes a chrome rendering bug where the scene gets clipped when scaling the select box*/
 }
+
+
 #rotDragbox{
     z-index: 45;
 }
@@ -2728,15 +2731,42 @@ padding-top:10px;
     pointer-events: auto;
 }
 
+.token-drag-handle {
+    display: none;
+    position: absolute;
+    left: 50%;
+    top: 100%;
+    width: 20px;
+    height: 20px;
+    background: #000d;
+    color: #ddd;
+    border: 1px solid #ddd;
+    border-radius: 5px;
+    transform: scale(calc(1 / var(--window-zoom, 1))) translate(-50%, 0);
+    transform-origin: top left;
+    pointer-events: auto;
+}
+
+.token.tokenselected.token-small-drag-target:not(.ui-draggable-disabled) > .token-drag-handle {
+    display: flex;
+}
+
+.token-drag-handle .material-symbols-outlined {
+    font-size: 18px;
+    pointer-events: none;
+}
+
+
+
 .tokenselected::before {
     content: "";
     position: absolute;
-    top: calc(-1px * var(--scene-scale, 1));
-    left: calc(-1px * var(--scene-scale, 1));
-    right: calc(-1px * var(--scene-scale, 1));
-    bottom: calc(-1px * var(--scene-scale, 1));
-    border: calc(2px * var(--scene-scale, 1)) #c0f3fff5 solid;
-    border-radius: calc(2px * var(--scene-scale, 1));
+    top: calc(-1px / min(var(--window-zoom, 1), 1));
+    left: calc(-1px / min(var(--window-zoom, 1), 1));
+    right: calc(-1px / min(var(--window-zoom, 1), 1));
+    bottom: calc(-1px / min(var(--window-zoom, 1), 1));
+    border: calc(2px / min(var(--window-zoom, 1), 1)) #c0f3fff5 solid;
+    border-radius: calc(2px / min(var(--window-zoom, 1), 1));
     pointer-events: none;
 }
 @keyframes march {
@@ -4559,6 +4589,7 @@ body.color-blind-avtt {
 }
 .lineAoe{
     pointer-events:none;
+    overflow:clip;
 }
 .lineAoe *{
     pointer-events:auto;
@@ -8252,7 +8283,7 @@ div#file-listing-section .sidebar-panel-loading-indicator {
 /*minimize windows*/
 
 #darkness_layer.smooth-transition{
-    transition: filter 350ms linear;
+    transition: background-color 350ms linear;
 }
 
 .minimized > *:not(#ct_text_title, .player_title, .monster_title, #text_controller_title, .title_bar_text),
@@ -8888,6 +8919,7 @@ button span.onedrive-btn-status{
     margin: 3px;
 }
 .menu-input-label{
+    width:20%;
     text-align: center;
     background: none;
     font-size: 10px;
@@ -8908,6 +8940,7 @@ button span.onedrive-btn-status{
     flex-wrap: nowrap;
     flex-direction: row;
     margin-bottom: 15px;
+    justify-content: flex-end;
 }
 
 
@@ -10104,8 +10137,7 @@ body.preventSelectDefinitelyNot .token.declutterToken[style*='opacity: 0.5']{
 }
 #darkness_layer{
     z-index: 7;
-    background: #fff;
-    filter: brightness(var(--darkness-filter));
+    background: var(--darkness-color, #fff);
 
 }
 #light_container{
@@ -10129,11 +10161,9 @@ body.preventSelectDefinitelyNot .token.declutterToken[style*='opacity: 0.5']{
     transition: opacity 1.5s linear 0s;
     opacity:1;
     background:#000;
-    -webkit-backface-visibility: hidden;
-    backface-visibility: hidden;
     scale: var(--scene-scale);
-    translate: 0 0 0;
     transform-origin: top left;
+    isolation: isolate;
     contain: strict;
 }
 #scene_map_container.map-loading{
@@ -14187,6 +14217,25 @@ p.monster-header+p {
     
 }
 
+.avtt-popout-stat-toolbar {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+}
+
+.avtt-popout-stat-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
+.avtt-popout-stat-controls .material-symbols-outlined {
+    color: var(--font-color, var(--theme-contrast, #333));
+}
+
 .dropdown-check-list ul.avttBuffItems > ul > li:first-of-type:after,
 .dropdown-check-list ul.avttBuffItems > ul > ul > li:first-of-type:after {
   position: absolute;
@@ -14499,7 +14548,9 @@ ul.avttBuffItems select,
   margin: 0;
   left:0;
 }
-
+.avtt-stat-block-container > .avtt-statblock-buffs > .avtt-token-roll-settings {
+  top:0px;
+}
 .avtt-statblock-buffs > .avtt-token-roll-settings .avtt-token-roll-settings-fields {
   top: 22px;
   right: auto;
@@ -14860,7 +14911,9 @@ ul.avttBuffItems select,
     white-space: initial;
     overflow: initial
 }
-
+.tooltip-header{
+    overflow:clip;
+}
 .tooltip-header-title{
     text-transform: capitalize;
 }
@@ -16804,10 +16857,13 @@ button#displayedDiceFormulaExit:hover {
   height: 100%;  
   background-repeat: repeat;
 }
-#VTT.hide-players *{
+#VTT.hide-players *,
+#VTT.hide-players *:before,
+#VTT.hide-players *:after {
     visibility:hidden !important;
     pointer-events:none !important;
 }
+
 
 /***** Icon UI *****/
 

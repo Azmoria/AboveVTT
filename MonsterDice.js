@@ -17,8 +17,8 @@ function scan_monster(target, stats, tokenId) {
 	target.find("#footer").remove();
 	target.find(".integrated-dice__container").hide();
 	// attempt to the tokens name first, failing tha
-	const displayName = window.TOKEN_OBJECTS[tokenId] ? window.TOKEN_OBJECTS[tokenId].options?.revealname == true ? window.TOKEN_OBJECTS[tokenId].options.name : `` : target.find(".mon-stat-block__name-link").text(); // Wolf, Owl, etc
-	const creatureAvatar = window.TOKEN_OBJECTS[tokenId]?.options.imgsrc || stats.data.avatarUrl;
+	const displayName = window.all_token_objects[tokenId] ? window.all_token_objects[tokenId].options?.revealname == true ? window.all_token_objects[tokenId].options.name : `` : target.find(".mon-stat-block__name-link").text(); // Wolf, Owl, etc
+	const creatureAvatar = window.all_token_objects[tokenId]?.options.imgsrc || stats.data.avatarUrl;
 
 	function clickHandler(clickEvent) {
 		if(clickEvent.button === 2) return;
@@ -105,79 +105,100 @@ function add_ability_tracker_inputs_on_each(target, tokenId){
 	const token = window.TOKEN_OBJECTS[tokenId];
 	if(target.find('.add-input').length)
 		return;
-	if(target.find('strong:first-of-type').text().match(/\/day each/gi)){
-		target.find('strong').each(function(){
-			let currentElement = $(this).nextUntil('strong').addBack();
-			if (currentElement.find(".injected-input").length == 0) {
-				const matchForEachSlot = currentElement.text().match(/([0-9]+)\/Day each:/gi)
 
-				if (matchForEachSlot){
-					let numberFound = parseInt(matchForEachSlot[0]);
-					$(this).nextUntil('strong').each(function (indexInArray, valueOfElement) { 
-						let spellName = $(valueOfElement).clone().text().replace(/\s/g, "")
-						if(spellName == '')
-							return;
-						// token already has this ability tracked
-						if (token.options.abilityTracker?.[spellName] >= 0){
-							numberFound = token.options.abilityTracker[spellName]
-						}else{
-							token.track_ability(spellName, numberFound)
-						}
-						$(valueOfElement).after(
-							createCountTracker(
-								token,
-								spellName, 
-								numberFound,
-								 "",
-								 ""
-							)
-						)
-						spellName = null
-					});			
-				}
-				
-			}
-			// terminate the clones reference, overkill but rather be safe when it comes to memory
-			currentElement = null
-		})
-	}
-	else{
-		target.find(".mon-stat-block__description-block-content > p").each(function() {
-			let currentElement = $(this).clone();
-			if (currentElement.find(".injected-input").length == 0) {
-				const matchForEachSlot = currentElement.text().match(/([0-9]+)\/Day each:/i)
-				if (matchForEachSlot){
-					let numberFound = parseInt(matchForEachSlot[1]);
-					$(this).children().each(function (indexInArray, valueOfElement) { 
-						const $element = $(valueOfElement);
-						if($element.is('button'))
-							return;
-						let spellName =  $element.clone().text().replace(/\s/g, "")
-						// token already has this ability tracked
-						if (token.options.abilityTracker?.[spellName] >= 0){
-							numberFound = token.options.abilityTracker[spellName]
-						}else{
-							token.track_ability(spellName, numberFound)
-						}
-						 $element.after(
-							createCountTracker(
-								token,
-								spellName, 
-								numberFound,
-								 "",
-								 ""
-							)
-						)
-						spellName = null
-					});			
-				}
-				
-			}
-			// terminate the clones reference, overkill but rather be safe when it comes to memory
-			currentElement = null
+	target.find('p, td, li, div').each(function() {
+		const $container = $(this);
+		if ($container.find('.injected-input').length)
+			return;
+		if ($container.find('br').length)
+			return;
+		if ($container.find('strong, em').filter(function() {
+			return /([0-9]+)\s*\/\s*Day\s+Each\s*:/i.test($(this).text());
+		}).length)
+			return;
+
+		const markerMatch = $container.text().match(/^\s*([0-9]+)\s*\/\s*Day\s+Each\s*:/i);
+		if (!markerMatch)
+			return;
+
+		const numberFound = parseInt(markerMatch[1]);
+		$container.find('a').each(function() {
+			const $spell = $(this);
+			const spellName = $spell.text().trim().replace(/\s/g, '');
+			if (!spellName || $spell.next('.injected-input').length)
+				return;
+
+			let remaining = numberFound;
+			if (token.options.abilityTracker?.[spellName] >= 0)
+				remaining = token.options.abilityTracker[spellName];
+			else
+				token.track_ability(spellName, remaining);
+
+			$spell.after(createCountTracker(token, spellName, remaining, "", ""));
 		});
-	}
-		
+	});
+
+	const processedMarkerRoots = new Set();
+	target.find('strong, em').each(function() {
+		const markerElement = $(this);
+		let markerRoot = this;
+		const outerEm = markerElement.closest('em')[0];
+		if (outerEm)
+			markerRoot = outerEm;
+
+		if (processedMarkerRoots.has(markerRoot))
+			return;
+		processedMarkerRoots.add(markerRoot);
+
+		const markerMatch = $(markerRoot).text().match(/([0-9]+)\s*\/\s*Day\s+Each\s*:/i);
+		if (!markerMatch)
+			return;
+
+		const numberFound = parseInt(markerMatch[1]);
+		const markerContainer = $(markerRoot).closest('p, td, li, div')[0] || target[0];
+		let boundary = null;
+		$(markerContainer).find('br, strong, em').each(function() {
+			if (this === markerRoot || boundary)
+				return;
+			if (!(markerRoot.compareDocumentPosition(this) & Node.DOCUMENT_POSITION_FOLLOWING))
+				return;
+			if (this.nodeName === 'BR') {
+				boundary = this;
+				return;
+			}
+
+			let candidateRoot = this;
+			const outer = $(this).closest('em')[0];
+			if (outer)
+				candidateRoot = outer;
+			if (candidateRoot !== markerRoot && /([0-9]+)\s*\/\s*Day\s+Each\s*:/i.test($(candidateRoot).text()))
+				boundary = candidateRoot;
+		});
+
+		const isBeforeBoundary = element => {
+			if (!boundary)
+				return !!(markerRoot.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING);
+			return !!(markerRoot.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING)
+				&& !!(element.compareDocumentPosition(boundary) & Node.DOCUMENT_POSITION_FOLLOWING);
+		};
+
+		$(markerContainer).find('a').filter(function() {
+			return isBeforeBoundary(this);
+		}).each(function() {
+			const $spell = $(this);
+			const spellName = $spell.clone().children().remove().end().text().trim().replace(/\s/g, '');
+			if (!spellName || $spell.next('.injected-input').length)
+				return;
+
+			let remaining = numberFound;
+			if (token.options.abilityTracker?.[spellName] >= 0)
+				remaining = token.options.abilityTracker[spellName];
+			else
+				token.track_ability(spellName, remaining);
+
+			$spell.after(createCountTracker(token, spellName, remaining, "", ""));
+		});
+	});
 }
 
 function rebuild_ability_trackers(target, tokenId){
@@ -194,7 +215,8 @@ function rebuild_ability_trackers(target, tokenId){
  * @returns 
  */
 function createCountTracker(token, key, remaining, foundDescription, descriptionPostfix, callback, noteId) {
-	const input = $(`<input class="injected-input" contenteditable="false" data-token-id="${token?.options?.id}" data-tracker-key="${key}" type="number" value="${remaining}"></input><span class='added-input-desc' contenteditable="false"> ${foundDescription} ${descriptionPostfix}</span>`);
+	const input = $(`<input class="injected-input" contenteditable="false" data-token-id="${token?.options?.id}" type="number" value="${remaining}"></input><span class='added-input-desc' contenteditable="false"> ${foundDescription} ${descriptionPostfix}</span>`);
+	input.filter('input').attr('data-tracker-key', key);
 	input.off('input').on('input', function(){
 		resizeInput(input[0]);
 	})
@@ -238,7 +260,8 @@ function add_ability_tracker_inputs(target, tokenId) {
 				let numberFound = parseInt(foundMatches[1]);
 				if (!isNaN(numberFound)) {
 					const foundDescription = includeMatchingDescription ? foundMatches.input.substring(0, foundMatches.index) : ''; // `1st level `, `2nd level `, etc.
-					const key = foundDescription != '' ? foundDescription.replace(/\s/g, "") : /day/i.test(foundMatches[0]) ? `spellPerDay${numberFound}` : ''; // `1stlevel`, `2ndlevel`, etc.
+					const descriptionText = $('<div>').html(foundDescription).text();
+					const key = descriptionText.trim() != '' ? descriptionText.replace(/\s/g, "") : /day/i.test(foundMatches[0]) ? `spellPerDay${numberFound}` : ''; // `1stlevel`, `2ndlevel`, etc.
 					// token already has this ability tracked, update the input
 					if (token.options.abilityTracker?.[key] >= 0){
 						numberFound = token.options.abilityTracker[key]
@@ -387,31 +410,31 @@ function scan_player_creature_pane(target) {
 	container.find(".avtt-roll-button").on("contextmenu", rightClickHandler);
 
 	container.find("p>em>strong, p>strong>em, div>strong>em, div>em>strong, p>span>em>strong, p>span>strong>em").off("contextmenu.sendToGamelog").on("contextmenu.sendToGamelog", function (e) {
-    e.preventDefault();
-    if(e.altKey || e.shiftKey || (!isMac() && e.ctrlKey) || e.metaKey)
-      return;
-	let outerP = e.target.closest('p, div').outerHTML;
-	const regExFeature = new RegExp(`${e.target.outerHTML.replace(/([\(\)])/g,"\\$1")}[\\s\\S]+?(?=(<\/p>|<\/div>|<strong><em|<em><strong))`, 'gi');
-    let match = outerP.match(regExFeature);
+		e.preventDefault();
+		if(e.altKey || e.shiftKey || (!isMac() && e.ctrlKey) || e.metaKey)
+		return;
+		let outerP = e.target.closest('p, div').outerHTML;
+		const regExFeature = new RegExp(`${e.target.outerHTML.replace(/([\(\)])/g,"\\$1")}[\\s\\S]+?(?=(<\/p>|<\/div>|<strong><em|<em><strong))`, 'gi');
+		let match = outerP.match(regExFeature);
 
 
-    if(match){
-      	let matched = `<p>${match[0]}</p>`;
-      
+		if(match){
+			let matched = `<p>${match[0]}</p>`;
+		
 
-		if ($(e.target.closest('p, div')).find('em>strong, strong>em').length == 1){
-			let nextParagraphs = $(e.target.closest('p, div')).nextUntil('p:has(>em>strong), p:has(>strong>em), div:has(>strong>em), div:has(>em>strong)');
-			for(let i=0; i<nextParagraphs.length; i++){   
-			matched = `${matched}${nextParagraphs[i].outerHTML.trim()}`;
+			if ($(e.target.closest('p, div')).find('em>strong, strong>em').length == 1){
+				let nextParagraphs = $(e.target.closest('p, div')).nextUntil('p:has(>em>strong), p:has(>strong>em), div:has(>strong>em), div:has(>em>strong)');
+				for(let i=0; i<nextParagraphs.length; i++){   
+				matched = `${matched}${nextParagraphs[i].outerHTML.trim()}`;
+				}
 			}
+		
+		
+			matched = `<div>${matched}</div>`;
+			send_html_to_gamelog(matched);
 		}
-      
-       
-      	matched = `<div>${matched}</div>`;
-      	send_html_to_gamelog(matched);
-    }
-    
-  })
+		
+	})
 
   container.find("p>em>strong, p>strong>em, div>strong>em, div>em>strong, p>span>em>strong, p>span>strong>em").off("pointerdown.roll touchstart.roll").on("pointerdown.roll touchstart.roll", function (e) {
 	if (e.button === 2) return;
@@ -462,6 +485,10 @@ function scan_player_creature_pane(target) {
   let abilities= container.find("p>em>strong, p>strong>em, div>strong>em, div>em>strong, p>span>em>strong, p>span>strong>em");
 
   for(let i = 0; i<abilities.length; i++){
+    if (!abilities[i].textContent.replace(/[\u200B-\u200D\uFEFF]/g, '').trim()) {
+      $(abilities[i]).removeClass('avtt-ability-roll-button');
+      continue;
+    }
     if($(abilities[i]).closest('em:has(strong), strong:has(em)').nextUntil('em:has(strong), strong:has(em)').is('.avtt-roll-button, :has(.avtt-roll-button)')){
       $(abilities[i]).toggleClass('avtt-ability-roll-button', true);
     }
@@ -513,35 +540,36 @@ function roll_button_contextmenu_handler(contextmenuEvent, displayName, imgUrl, 
  * @param entityId {string|undefined} the id of the entity associated with this roll. If {entityType} is "character" this should be the id for that character. If {entityType} is "monster" this should be the id for that monster. If {entityType} is "user" this should be the id for that user.
  */
 function roll_button_clicked(clickEvent, displayName, imgUrl, entityType = undefined, entityId = undefined) {
-	let pressedButton = $(clickEvent.currentTarget).clone();
-	let expression = pressedButton.attr('data-exp');
-	let modifier = pressedButton.attr('data-mod')?.replaceAll("(", "")?.replaceAll(")", "");
-	let rollType = pressedButton.attr('data-rolltype');
-	const action = pressedButton.attr('data-actiontype');
-	const save = pressedButton.attr('data-save');
-	const damageType = pressedButton.attr('data-damagetype');
-	modifier = modifier == 0 && modifier != '' ? '+0' : modifier;
+	const data = getRollData($(clickEvent.currentTarget)[0]);
+	let expression = data.expression;
+	let modifier = data.modifier;
+	let rollType = data.rollType;
+	const action = data.rollTitle;
+	const save = data.spellSave;
+	const damageType = data.damageType;
+	modifier = data.modifier;
 
 	
   if (/^1d20/g.test(expression)) {
+	 const restOfExpression = expression.replace(/^1d20((kh|kl)(\d))?/g, '');
      if(clickEvent.altKey){
         if(clickEvent.shiftKey){
-          expression = `3d20kh1`;
+          	expression = `3d20kh1${restOfExpression}`;
          }
          else if((!isMac() && clickEvent.ctrlKey) || clickEvent.metaKey){
-          expression = `3d20kl1`;
+			expression = `3d20kl1${restOfExpression}`;
          }
      }
      else if(clickEvent.shiftKey){
-      expression = `2d20kh1`;
+      	expression = `2d20kh1${restOfExpression}`;
      }
      else if((!isMac() && clickEvent.ctrlKey) || clickEvent.metaKey){
-      expression = `2d20kl1`;
+		expression = `2d20kl1${restOfExpression	}`;
      }
   }
  
 	// applied after the advantage/disadvantage rewrite so a buff's ^1d20 replacement can't undo it
-	const buffedExpression = adjustRollWithRollBuffs(`${expression}${modifier}`, rollType, $(clickEvent.currentTarget));
+	const buffedExpression = adjustRollWithRollBuffs(`${expression}`, rollType, $(clickEvent.currentTarget));
 
 	window.diceRoller.roll(new DiceRoll(
 		buffedExpression,
@@ -553,7 +581,6 @@ function roll_button_clicked(clickEvent, displayName, imgUrl, entityType = undef
 		entityId
 	), undefined, undefined, undefined, save, damageType);
 	
-	pressedButton = null
 }
 
 

@@ -246,6 +246,22 @@ function list_item_from_player_id(playerId) {
 }
 
 function list_item_from_token(placedToken) {
+    const itemType = placedToken.options.itemType;
+    const itemId = placedToken.options.itemId;
+    if (itemType !== undefined && itemId !== undefined) {
+        const listItems = [
+            ...(window.tokenListItems || []),
+            ...(window.monsterListItems || []),
+            ...(window.open5eListItems || []),
+            ...Object.values(cached_monster_items || {}),
+            ...Object.values(cached_open5e_items || {})
+        ];
+        const matchingItem = listItems.find(item => item.type === itemType && `${item.id}` === `${itemId}`);
+        if (matchingItem !== undefined) {
+            return matchingItem;
+        }
+    }
+
     let listItemPath = placedToken.options.listItemPath;
     if (listItemPath !== undefined && listItemPath.length > 0) {
         // this token was placed after we unified tokens
@@ -1440,6 +1456,12 @@ async function create_and_place_token(listItem, hidden = undefined, specificImag
                 case 'roll':
                     hpVal = new rpgDiceRoller.DiceRoll(listItem.monsterData.hitPointDice.diceString).total;
                     break;
+                case 'adv':
+                    hpVal = new rpgDiceRoller.DiceRoll(`{${listItem.monsterData.hitPointDice.diceString}, ${listItem.monsterData.hitPointDice.diceString}}kh1`).total;
+                    break;
+                case 'dis':
+                    hpVal = new rpgDiceRoller.DiceRoll(`{${listItem.monsterData.hitPointDice.diceString}, ${listItem.monsterData.hitPointDice.diceString}}kl1`).total;
+                    break;
                 case 'average':
                 default:
                     hpVal = listItem.monsterData.averageHitPoints;
@@ -1526,6 +1548,12 @@ async function create_and_place_token(listItem, hidden = undefined, specificImag
                     break;
                 case 'roll':
                     hpVal = new rpgDiceRoller.DiceRoll(listItem.monsterData.hitPointDice.diceString).total;
+                    break;
+                case 'adv':
+                    hpVal = new rpgDiceRoller.DiceRoll(`{${listItem.monsterData.hitPointDice.diceString}, ${listItem.monsterData.hitPointDice.diceString}}kh1`).total;
+                    break;
+                case 'dis':
+                    hpVal = new rpgDiceRoller.DiceRoll(`{${listItem.monsterData.hitPointDice.diceString}, ${listItem.monsterData.hitPointDice.diceString}}kl1`).total;
                     break;
                 case 'average':
                 default:
@@ -1673,6 +1701,20 @@ async function create_and_place_token(listItem, hidden = undefined, specificImag
             case 'roll':
                 if(hitDiceData && hitDiceData != ''){
                     hpVal = new rpgDiceRoller.DiceRoll(hitDiceData).total;
+                }else if(averageHP && averageHP != ''){
+                    hpVal = averageHP;          
+                }
+                break;
+            case 'adv':
+                if(hitDiceData && hitDiceData != ''){
+                    hpVal = new rpgDiceRoller.DiceRoll(`{${hitDiceData}, ${hitDiceData}}kh1`).total;
+                }else if(averageHP && averageHP != ''){l
+                    hpVal = averageHP;          
+                }
+                break;
+            case 'dis':
+                if(hitDiceData && hitDiceData != ''){
+                    hpVal = new rpgDiceRoller.DiceRoll(`{${hitDiceData}, ${hitDiceData}}kl1`).total;
                 }else if(averageHP && averageHP != ''){
                     hpVal = averageHP;          
                 }
@@ -3070,7 +3112,7 @@ function display_aoe_token_configuration_modal(listItem, placedToken = undefined
                 persist_token_customization(customization);
                 display_token_configuration_modal(listItem, placedToken);
             }
-            window.JOURNAL.edit_note(customization.id, true);
+            window.JOURNAL.edit_note(customization.id, true, {listItem: listItem, customization: customization});
         });
     }
    

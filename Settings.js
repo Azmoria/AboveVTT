@@ -241,6 +241,8 @@ function token_setting_options() {
 			options: [
 				{ value: "average", label: "Average", description: "Monster Max HP will be set to the average value." },
 				{ value: "roll", label: "Roll", description: "Monster Max HP will be individually rolled." },
+				{ value: "dis", label: "Disadvantage", description: "Monster Max HP will be rolled twice and set as the lower value." },
+				{ value: "adv", label: "Advantage", description: "Monster Max HP will be rolled twice and set as the higher value." },
 				{ value: "max", label: "Max", description: "Monster Max HP will be set to the maximum value." }
 			],
 			defaultValue: "average"
@@ -446,7 +448,72 @@ function avtt_settings(campaignSettings = false) {
 			],
 			defaultValue: false,
 			class: 'stream'
-	})
+	});
+	settings.push({
+			name: "discordConfig",
+			label: "Discord Integration",
+			type: "flyoutButton",
+			description: "Relay dice rolls, character actions, and chat to Discord channels via webhooks (#player-log and #dm-log).",
+			options: [
+				{
+					name: "discordUseGlobal",
+					label: "Use Across All Campaigns",
+					type: "toggle",
+					options: [
+						{ value: true, label: "Global", description: "Use these webhook settings across all of your campaigns." },
+						{ value: false, label: "This Campaign", description: "Use custom webhook settings only for this campaign." }
+					],
+					defaultValue: true
+				},
+				{
+					name: "discordWebhookUrl",
+					label: "Player Log Webhook URL (#player-log)",
+					type: "text",
+					defaultValue: "",
+					description: "Discord webhook for the public player channel (e.g. #player-log). Receives public rolls and public chat. Never receives secret DM rolls or whispers."
+				},
+				{
+					name: "discordDmWebhookUrl",
+					label: "DM Log Webhook URL (#dm-log)",
+					type: "text",
+					defaultValue: "",
+					description: "Discord webhook for your private DM channel (e.g. #dm-log). Receives secret rolls ('To Self' / 'To DM') and private whispers."
+				},
+				{
+					name: "discordRelayRolls",
+					label: "Relay Rolls to Discord",
+					type: "toggle",
+					options: [
+						{ value: true, label: "Enabled", description: "Relay dice rolls, attacks, and checks to Discord." },
+						{ value: false, label: "Disabled", description: "Do not relay dice rolls to Discord." }
+					],
+					defaultValue: true
+				},
+				{
+					name: "discordRelayChat",
+					label: "Relay Chat to Discord",
+					type: "toggle",
+					options: [
+						{ value: true, label: "Enabled", description: "Relay in-character chatter and AboveVTT messages to Discord." },
+						{ value: false, label: "Disabled", description: "Do not relay chat messages to Discord." }
+					],
+					defaultValue: true
+				},
+				{
+					name: "discordDmMirrorPublic",
+					label: "Mirror Player Log to DM Channel",
+					type: "toggle",
+					options: [
+						{ value: true, label: "Enabled", description: "Also mirror public player rolls and chat to #dm-log for a complete master archive." },
+						{ value: false, label: "Disabled", description: "Send only private rolls and whispers to #dm-log." }
+					],
+					defaultValue: true
+				}
+			],
+			defaultValue: {},
+			dmOnly: true,
+			class: 'stream'
+	});
 	if(!campaignSettings){
 		settings.push({	
 			name: "gridZoomConversion",
@@ -534,17 +601,11 @@ function avtt_settings(campaignSettings = false) {
 								delete window.TOKEN_SETTINGS[name];
 							}
 						}, function() {
-							const devilsightInput = $("input[name='devilsightColor']").spectrum("get");
-							const truesightInput = $("input[name='truesightColor']").spectrum("get");
-							const visionInput = $("input[name='visionColor']").spectrum("get");
-			   				const light1Input = $("input[name='light1Color']").spectrum("get");
-			    			const light2Input = $("input[name='light2Color']").spectrum("get");
-
-			        		window.TOKEN_SETTINGS.devilsight.color= `rgba(${devilsightInput._r}, ${devilsightInput._g}, ${devilsightInput._b}, ${devilsightInput._a})`;
-							window.TOKEN_SETTINGS.truesight.color= `rgba(${truesightInput._r}, ${truesightInput._g}, ${truesightInput._b}, ${truesightInput._a})`;
-			        		window.TOKEN_SETTINGS.vision.color= `rgba(${visionInput._r}, ${visionInput._g}, ${visionInput._b}, ${visionInput._a})`;
-			   				window.TOKEN_SETTINGS.light1.color = `rgba(${light1Input._r}, ${light1Input._g}, ${light1Input._b}, ${light1Input._a})`;
-			    			window.TOKEN_SETTINGS.light2.color = `rgba(${light2Input._r}, ${light2Input._g}, ${light2Input._b}, ${light2Input._a})`;
+							for (const name of ['devilsight', 'truesight', 'vision', 'light1', 'light2']) {
+								const color = flyout.find(`input[name='${name}Color']`).spectrum("get");
+								window.TOKEN_SETTINGS[name] ??= {};
+								window.TOKEN_SETTINGS[name].color = `rgba(${color._r}, ${color._g}, ${color._b}, ${color._a})`;
+							}
 
 							persist_token_settings(window.TOKEN_SETTINGS);
 							redraw_settings_panel_token_examples();
@@ -1051,7 +1112,14 @@ function get_custom_scene_settings(){
 }
 
 function get_avtt_setting_default_value(name) {
-	return avtt_settings().find(s => s.name === name)?.defaultValue;
+	for (const s of avtt_settings()) {
+		if (s.name === name) return s.defaultValue;
+		if (s.options && Array.isArray(s.options)) {
+			const nested = s.options.find(opt => opt.name === name);
+			if (nested) return nested.defaultValue;
+		}
+	}
+	return undefined;
 }
 function get_avtt_setting_value(name) {
 	if (name === "aggressiveErrorMessages" && is_release_build()) {
@@ -1062,6 +1130,53 @@ function get_avtt_setting_value(name) {
 		case "iframeStatBlocks": return should_use_iframes_for_monsters();
 		case "campaignDefaults":
 			setValue = $.extend({}, window.EXPERIMENTAL_SETTINGS[name], window.AVTT_CAMPAIGN_INFO.campaignSettings);
+			if (setValue !== undefined) {
+				return setValue;
+			}
+			return get_avtt_setting_default_value(name);
+		case "discordConfig":
+			let campaignDiscCfg = window.EXPERIMENTAL_SETTINGS.discordConfig;
+			let globalDiscCfg = null;
+			try {
+				const rawGlobal = localStorage.getItem("AboveVTT_Discord_Global");
+				if (rawGlobal) globalDiscCfg = JSON.parse(rawGlobal);
+			} catch (e) {}
+
+			// Seed global storage if not yet initialized and campaign config exists
+			if (!globalDiscCfg && campaignDiscCfg && typeof campaignDiscCfg === "object" && campaignDiscCfg.discordUseGlobal !== false) {
+				try {
+					localStorage.setItem("AboveVTT_Discord_Global", JSON.stringify(campaignDiscCfg));
+					globalDiscCfg = campaignDiscCfg;
+				} catch (e) {}
+			}
+
+			if (campaignDiscCfg && typeof campaignDiscCfg === "object") {
+				// If explicitly marked as campaign-only (discordUseGlobal === false), use campaign config
+				if (campaignDiscCfg.discordUseGlobal === false) {
+					return campaignDiscCfg;
+				}
+				// If marked global (or not specified) and globalDiscCfg exists, use globalDiscCfg
+				if (globalDiscCfg) {
+					return globalDiscCfg;
+				}
+				return campaignDiscCfg;
+			}
+			// If no campaign config exists yet, fall back to global if available
+			if (globalDiscCfg) {
+				return globalDiscCfg;
+			}
+			return get_avtt_setting_default_value("discordConfig") || {};
+		case "discordUseGlobal":
+		case "discordWebhookUrl":
+		case "discordDmWebhookUrl":
+		case "discordRelayRolls":
+		case "discordRelayChat":
+		case "discordDmMirrorPublic":
+			const discCfg = get_avtt_setting_value("discordConfig");
+			if (discCfg && typeof discCfg === "object" && discCfg[name] !== undefined) {
+				return discCfg[name];
+			}
+			setValue = window.EXPERIMENTAL_SETTINGS[name];
 			if (setValue !== undefined) {
 				return setValue;
 			}
@@ -1086,6 +1201,15 @@ function set_avtt_setting_value(name, newValue) {
 
 	// take action based on the newly changed setting
 	switch (name) {
+		case "discordConfig":
+			if (newValue && typeof newValue === "object") {
+				if (newValue.discordUseGlobal !== false) {
+					try {
+						localStorage.setItem("AboveVTT_Discord_Global", JSON.stringify(newValue));
+					} catch (e) {}
+				}
+			}
+			break;
 		case "iframeStatBlocks":
 			// TODO: change this to use window.EXPERIMENTAL_SETTINGS[name] instead of using special logic
 			if (newValue === true) {
@@ -1927,9 +2051,13 @@ function export_current_scene(){
 		hpps: window.CURRENT_SCENE_DATA.hpps/(window.CURRENT_SCENE_DATA.scale_factor*window.CURRENT_SCENE_DATA.conversion),
 		vpps: window.CURRENT_SCENE_DATA.vpps/(window.CURRENT_SCENE_DATA.scale_factor*window.CURRENT_SCENE_DATA.conversion),
 		offsetx: window.CURRENT_SCENE_DATA.offsetx/(window.CURRENT_SCENE_DATA.scale_factor*window.CURRENT_SCENE_DATA.conversion),
-		offsety: window.CURRENT_SCENE_DATA.offsety/(window.CURRENT_SCENE_DATA.scale_factor*window.CURRENT_SCENE_DATA.conversion)
+		offsety: window.CURRENT_SCENE_DATA.offsety/(window.CURRENT_SCENE_DATA.scale_factor*window.CURRENT_SCENE_DATA.conversion),	
+		drawings: [...window.DRAWINGS],
+		reveals: [...window.REVEALED],
 	} 
 	
+
+
 	let DataFile = {
 		version: 2,
 		scenes: [currentSceneData],
@@ -1940,6 +2068,8 @@ function export_current_scene(){
 	};
 	delete DataFile.scenes[0].map;
 	for(tokenID in window.TOKEN_OBJECTS){
+		currentSceneData.tokens[tokenID] = window.TOKEN_OBJECTS[tokenID].options;
+
 		let statBlockID = window.TOKEN_OBJECTS[tokenID].options.statBlock
 		if(statBlockID != undefined && window.JOURNAL.notes[statBlockID] != undefined){
 			DataFile.notes[statBlockID] = window.JOURNAL.notes[statBlockID];
@@ -2193,10 +2323,10 @@ async function export_scenes_folder_context(folderId){
 async function export_main_scenes_folder_backup(){
 	build_import_loading_indicator('Preparing Export File');  
 
-	let folderId = "scenesFolder"
+
 	let ids = [];
-	const getIds = function(folderId){
-		let scenesInFolder = window.ScenesHandler.scenes.filter(d => d.parentId == folderId);
+	const getIds = function(folderId = "scenesFolder"){
+		let scenesInFolder = window.ScenesHandler.scenes.filter(d => d.parentId == folderId || (folderId == "scenesFolder" && !d.parentId));
 
 		for(let scene=0; scene<scenesInFolder.length; scene++){
 			ids.push(scenesInFolder[scene].id)
@@ -2206,7 +2336,7 @@ async function export_main_scenes_folder_backup(){
 		}
 	}
 
-	getIds(folderId);
+	getIds();
 	let scenes = []
 		
 	for(let id=0; id<ids.length; id++){

@@ -463,7 +463,9 @@ function getRollData(rollButton){
         rollTitle = $rollButton.closest(`.ddbc-combat-action-attack-general`).find('.ddbc-action-name, [class*="styles_actionName"]').text();
       }
     }
-    
+
+    rollTitle = $rollButton.closest('.ct-feature-snippet, [class*="styles_snippet"]').find('>.ct-feature-snippet__heading, >[class*="styles_heading"]').clone().find('[class*="styles_metaItem"]').remove().end().text().trim() || rollTitle;
+
     expression = adjustRollWithRollBuffs(expression, rollType, $rollButton);
 
     let roll = new rpgDiceRoller.DiceRoll(expression); 
@@ -672,6 +674,9 @@ class DiceRoller {
                     return;
                 } else if (msg.eventType == "dice/roll/fulfilled") {
                     notify_gamelog();
+                    if (typeof relay_roll_to_discord === "function") {
+                        relay_roll_to_discord(msg);
+                    }
                     const gamelogItem = $(`ol[class*='-GameLogEntries'] li`).first();
 
 
@@ -897,9 +902,19 @@ class DiceRoller {
                                             resendMessage.id = uuid();
                                             resendMessage.data.rollId = uuid();
                                             resendMessage.messageScope = "gameId";
+                                            if (resendMessage.data?.context) {
+                                                resendMessage.data.context.messageScope = "gameId";
+                                            }
+                                            if (resendMessage.data) {
+                                                resendMessage.data.sendTo = "everyone";
+                                            }
                                             resendMessage.messageTarget = find_game_id();
                                             resendMessage.dateTime = Date.now();
+                                            resendMessage.isRevealed = true;
                                             window.diceRoller.ddbDispatch(resendMessage);
+                                            if (typeof relay_roll_to_discord === "function") {
+                                                relay_roll_to_discord(resendMessage);
+                                            }
                                         });
                                         target.find("time").before(sendToEveryone);
                                     }
@@ -1035,8 +1050,10 @@ class DiceRoller {
         let damageTypeTitle = $(button).find('.ddbc-tooltip[data-original-title]');
         if(damageTypeTitle.length > 0){
           damageTypeText = damageTypeTitle.attr('data-original-title')
-        }
+        } 
       }
+
+
       if(damageTypeText != undefined)
         window.diceRoller.setPendingDamageType(damageTypeText);
       return damageTypeText;

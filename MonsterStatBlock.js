@@ -69,8 +69,8 @@ function build_stat_block_for_copy(listItem, options, open5e = false){
 }
 
 async function display_stat_block_in_container(statBlock, container, tokenId, customStatBlock = undefined) {
-    const token = window.TOKEN_OBJECTS[tokenId];
-    let $html = (customStatBlock) ? $(`<div class="container avtt-stat-block-container custom-stat-block" data-stat-id="${window.TOKEN_OBJECTS[tokenId].options.statBlock}" data-token-id="${tokenId}">${customStatBlock}</div>`) : $(await build_monster_stat_block(statBlock, token));
+    const token = window.all_token_objects[tokenId];
+    let $html = (customStatBlock) ? $(`<div class="container avtt-stat-block-container custom-stat-block" data-stat-id="${token.options.statBlock}" data-token-id="${tokenId}">${customStatBlock}</div>`) : $(await build_monster_stat_block(statBlock, token));
     container.find("#noAccessToContent").remove(); // in case we're re-rendering with better data
     container.find(".avtt-stat-block-container").remove(); // in case we're re-rendering with better data
     container.append($html);
@@ -81,8 +81,8 @@ async function display_stat_block_in_container(statBlock, container, tokenId, cu
       })
       await window.JOURNAL.translateHtmlAndBlocks($html);
       add_journal_roll_buttons($html, tokenId);
-     
-      $(container).find('.add-input').each(function(){window.JOURNAL.addTrackedInputs($(this), {token})});
+      if(token != undefined)
+        $(container).find('.add-input').each(function(){window.JOURNAL.addTrackedInputs($(this), {token})});
     }
     window.JOURNAL.add_journal_tooltip_targets($html);
     if(customStatBlock){
@@ -171,8 +171,8 @@ async function display_stat_block_in_container(statBlock, container, tokenId, cu
       
 
 
-      const displayName = window.TOKEN_OBJECTS[tokenId] ? window.TOKEN_OBJECTS[tokenId].options?.revealname == true ? window.TOKEN_OBJECTS[tokenId].options.name : `` : target.find(".mon-stat-block__name-link").text(); // Wolf, Owl, etc
-      const creatureAvatar = window.TOKEN_OBJECTS[tokenId]?.options.imgsrc || statBlock?.data?.avatarUrl;
+      const displayName = window.all_token_objects[tokenId] ? window.all_token_objects[tokenId].options?.revealname == true ? window.all_token_objects[tokenId].options.name : `` : target.find(".mon-stat-block__name-link").text(); // Wolf, Owl, etc
+      const creatureAvatar = window.all_token_objects[tokenId]?.options.imgsrc || statBlock?.data?.avatarUrl;
       $(e.target.closest('p, div')).find('.avtt-aoe-button')?.click();
       for(let i = 0; i<rollButtons.length; i++){      
         let data = getRollData(rollButtons[i]);
@@ -212,6 +212,10 @@ async function display_stat_block_in_container(statBlock, container, tokenId, cu
     let abilities= container.find("p>em>strong, p>strong>em, div>strong>em, div>em>strong, p>span>em>strong, p>span>strong>em");
 
     for(let i = 0; i<abilities.length; i++){
+      if (!abilities[i].textContent.replace(/[\u200B-\u200D\uFEFF]/g, '').trim()) {
+        $(abilities[i]).removeClass('avtt-ability-roll-button');
+        continue;
+      }
       if($(abilities[i]).closest('em:has(strong), strong:has(em)').nextUntil('em:has(strong), strong:has(em)').is('.avtt-roll-button, :has(.avtt-roll-button)')){
         $(abilities[i]).toggleClass('avtt-ability-roll-button', true);
       }
@@ -229,19 +233,22 @@ async function display_stat_block_in_container(statBlock, container, tokenId, cu
 /** Adds the roll buff dropdown to the top of a token's stat block and tags the block with its token
  * id so roll buttons inside it can find the token's buffs. It lives inside the stat block container
  * so popouts (which clone that container) get it too; `persistStatBlockContent` strips it back out
- * before saving. */
+ * before saving.*/
 function inject_statblock_buff_dropdown(container, tokenId) {
   if (tokenId == undefined || typeof build_buff_dropdown !== "function") return;
   const statBlock = $(container).find(".avtt-stat-block-container").first();
   if (statBlock.length === 0 || statBlock.find("#noAccessToContent").length > 0) return;
 
   statBlock.attr("data-token-id", tokenId);
+  const popoutStatControls = $(container).find(".avtt-popout-stat-controls").detach();
   $(container).find(".avtt-statblock-buffs").remove();
 
   const dropdown = build_buff_dropdown({ type: "token", tokenId }, true);
   const rollSettings = typeof build_token_roll_settings === 'function' ? build_token_roll_settings(tokenId) : undefined;
-  if (!dropdown && !rollSettings) return;
-  statBlock.prepend($(`<div class="avtt-statblock-buffs"></div>`).append(dropdown, rollSettings));
+  if (!dropdown && !rollSettings && popoutStatControls.length === 0) return;
+  statBlock.prepend($(`<div class="avtt-statblock-buffs"></div>`)
+    .toggleClass('avtt-popout-stat-toolbar', popoutStatControls.length > 0)
+    .append(dropdown, rollSettings, popoutStatControls));
 }
 
 function import_open_template(id){
@@ -276,7 +283,10 @@ function import_pc_template_html(files, parentEle, customStatId, tokenId) {
       }
       window.JOURNAL.notes[customStatId].text = sanitizedHTML.replaceAll(/\[(\/)?spell\]/gi, `[$1spell]`).replaceAll(/\[(\/)?magicitem\]/gi, `[$1magicItem]`).replaceAll(/\[(\/)?item\]/gi, `[$1item]`); 
       window.JOURNAL.notes[customStatId].plain = '';
-      const currContainer = parentEle.closest('.resize_drag_window, .moveableWindow');
+      let currContainer = parentEle.closest('.resize_drag_window, .moveableWindow');
+      if(currContainer.length === 0){
+        currContainer = $(parentEle[0].ownerDocument.body);
+      }
       debounceRescanStatBlock(currContainer, customStatId, tokenId);
       window.JOURNAL.setPersistTimeout();
       debounceSendNote(customStatId, window.JOURNAL.notes[customStatId], tokenId, currContainer);
@@ -362,8 +372,8 @@ const debounceRescanStatBlock = mydebounce(async (container, noteId, tokenId, cu
       
 
 
-      const displayName = window.TOKEN_OBJECTS[tokenId] ? window.TOKEN_OBJECTS[tokenId].options?.revealname == true ? window.TOKEN_OBJECTS[tokenId].options.name : `` : target.find(".mon-stat-block__name-link").text(); // Wolf, Owl, etc
-      const creatureAvatar = window.TOKEN_OBJECTS[tokenId]?.options.imgsrc || statBlock?.data?.avatarUrl;
+      const displayName = window.all_token_objects[tokenId] ? window.all_token_objects[tokenId].options?.revealname == true ? window.all_token_objects[tokenId].options.name : `` : target.find(".mon-stat-block__name-link").text(); // Wolf, Owl, etc
+      const creatureAvatar = window.all_token_objects[tokenId]?.options.imgsrc || statBlock?.data?.avatarUrl;
       $(e.target.closest('p, div')).find('.avtt-aoe-button')?.click();
       for(let i = 0; i<rollButtons.length; i++){      
         let data = getRollData(rollButtons[i]);
@@ -403,6 +413,10 @@ const debounceRescanStatBlock = mydebounce(async (container, noteId, tokenId, cu
     let abilities= container.find("p>em>strong, p>strong>em, div>strong>em, div>em>strong, p>span>em>strong, p>span>strong>em");
 
     for(let i = 0; i<abilities.length; i++){
+      if (!abilities[i].textContent.replace(/[\u200B-\u200D\uFEFF]/g, '').trim()) {
+        $(abilities[i]).removeClass('avtt-ability-roll-button');
+        continue;
+      }
       if($(abilities[i]).closest('em:has(strong), strong:has(em)').nextUntil('em:has(strong), strong:has(em)').is('.avtt-roll-button, :has(.avtt-roll-button)')){
         $(abilities[i]).toggleClass('avtt-ability-roll-button', true);
       }
@@ -424,7 +438,11 @@ const debounceRescanStatBlock = mydebounce(async (container, noteId, tokenId, cu
   }
   window.JOURNAL.bindDndSheetTemplateEvents(noteId, targetRescan, container, {tokenId, showControls: false});
   window.JOURNAL.ensureEnclosingZWSP(targetRescan[0]);
-  inject_statblock_buff_dropdown(container, tokenId);
+  if(tokenId == undefined && targetRescan[0].ownerDocument !== document){
+    window.JOURNAL.injectDisplayedNoteRollControls(noteId, targetRescan, container);
+  } else{
+    inject_statblock_buff_dropdown(container, tokenId);
+  }
   $(container).find('.avtt-stat-block-container, .note-text')[0].scrollTop = currScroll;
 }, 1000);
 
