@@ -381,13 +381,13 @@ const throttledZoom = function(){
 */
 function get_reset_zoom() {
 	const w = $(window);
-	const scene_map = $("#scene_map");
+	const sceneMapSize = getSceneMapSize();
 	const sf = window.CURRENT_SCENE_DATA.scale_factor;
 	const sidebar_open = ($('#hide_rightpanel').hasClass('point-right') && $('.ct-sidebar.ct-sidebar--hidden').length == 0) ? get_sidebar_width() : 0;
 	const wH = w.height();
-	const mH = scene_map.height()*sf;
+	const mH = sceneMapSize.sceneHeight*sf;
 	const wW = w.width()-sidebar_open;
-	const mW = scene_map.width()*sf;
+	const mW = sceneMapSize.sceneWidth*sf;
 
 	noisy_log(wH, mH, wW, mW);
 	return Math.min((wH / mH), (wW / mW));
@@ -668,8 +668,9 @@ function set_pointer(data, dontscroll = false) {
 	// Calculate pageX and pageY and scroll there!
 
 	if(!dontscroll){
-		let pageX = Math.round(data.x * window.ZOOM - (w.width() / 2));
-		let pageY = Math.round(data.y * window.ZOOM - (w.height() / 2));
+		const viewPoint = getSceneViewPointFromMap(data.x, data.y);
+		let pageX = Math.round(viewPoint.x * window.ZOOM - (w.width() / 2));
+		let pageY = Math.round(viewPoint.y * window.ZOOM - (w.height() / 2));
 		let sidebarSize = ($('#hide_rightpanel.point-right').length>0 ? get_sidebar_width() : 0);
 		$("html,body").animate({
 			scrollTop: pageY + window.VTTMargin,
@@ -2258,15 +2259,20 @@ function init_ui() {
 
 	const rotDragbox = $(
 		`<svg id="rotDragbox" xmlns="http://www.w3.org/2000/svg">
-			<g id="rot-grab" class="grabber" visibility="hidden"> <g class="grabber-icon-c">
+			<g id="rot-grab" class="grabber" visibility="hidden">
+				<g class="grabber-icon-inner">
+				<g class="grabber-icon-c">
 				<circle fill="#ced9e080" cx="12.5" cy="12.5" r="12.5" />
 				<path d="M12.5,17.125 c-2.59,0-4.695-2.1-4.695-4.697
 				c0-2.592,2.102-4.695,4.695-4.695 c2.595,0,4.697,2.103,4.697,4.695 C17.197,15.025,15.095,17.125,12.5,17.125z
 				M24.75,12.5 c0,0-6.147-6.637-12.25-6.637 C6.397,5.863,0.25,12.5,0.25,12.5 s6.147,6.635,12.25,6.635
 				c3.26,0,6.53-1.892,8.872-3.655 M12.5,10.127 c-1.27,0-2.3,1.033-2.3,2.302 c0,1.267,1.033,2.302,2.3,2.302
 				c1.27,0,2.302-1.033,2.302-2.302 C14.802,11.16,13.77,10.127,12.5,10.127z" />
+				</g>
 			</g></g>
-			<g id="group-rot-grab" class="grabber" visibility="hidden"> <g class="grabber-icon-r">
+			<g id="group-rot-grab" class="grabber" visibility="hidden">
+				<g class="grabber-icon-inner">
+				<g class="grabber-icon-r">
 				<circle fill="#ced9e080" cx="12.5" cy="12.5" r="12.5" />
 				<g id="aoeRotateSvg" transform="translate(3,1) scale(2.2)">
 					<polygon points="1.22 8.06 3.17 1.94 7.43 6.74 1.22 8.06" style="fill: #ced9e080; stroke: #000; stroke-miterlimit: 10;"/>
@@ -2289,6 +2295,8 @@ function init_ui() {
 					q1.38-1.615 3.261-2.513 T12.5 3.125 q1.953 0 3.659 0.742 t2.969 2.005 q1.263 1.263 2.005 2.969 T21.875 12.5
 					q0 1.953-0.742 3.659 t-2.005 2.969 q-1.263 1.263-2.969 2.005 T12.5 21.875 Z"/>
 				</g>
+				</g>
+			</g>
 			</g>
 		</svg>		
 		`
@@ -2337,8 +2345,9 @@ function init_ui() {
 			return;
 		e.preventDefault();
 
-		let  mousex = Math.round((e.pageX - window.VTTMargin) * (1.0 / window.ZOOM));
-		let  mousey = Math.round((e.pageY - window.VTTMargin) * (1.0 / window.ZOOM));
+		const mapPoint = getSceneMapPointFromPage(e.pageX, e.pageY);
+		let mousex = Math.round(mapPoint.x);
+		let mousey = Math.round(mapPoint.y);
 
 		noisy_log("mousex " + mousex + " mousey " + mousey);
 

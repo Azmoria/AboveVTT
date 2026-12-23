@@ -567,7 +567,8 @@ class Token {
 		if(this.isAoe()){
 			originalOrigin = getOrigin(window.TOKEN_OBJECTS[this.options.id]);
 		}
-		this.MAX_TOKEN_SIZE = Math.max(window.CURRENT_SCENE_DATA.width*window.CURRENT_SCENE_DATA.scale_factor, window.CURRENT_SCENE_DATA.height*window.CURRENT_SCENE_DATA.scale_factor);
+		const {sceneWidth, sceneHeight} = getSceneMapSize();
+		this.MAX_TOKEN_SIZE = Math.max(sceneWidth, sceneHeight) * window.CURRENT_SCENE_DATA.scale_factor;
 
 		// Clamp token size to min/max token size
 		newSize = clamp(newSize, this.MIN_TOKEN_SIZE, this.MAX_TOKEN_SIZE);
@@ -1019,10 +1020,9 @@ class Token {
 				left = (left + 25) * (window.CURRENT_SCENE_DATA.scale_factor / this.options.scaleCreated);
 				top = (top + 25) * (window.CURRENT_SCENE_DATA.scale_factor / this.options.scaleCreated);
 			}
-			let pageX = Math.round(left * window.ZOOM - ($(window).width() / 2));
-			let pageY = Math.round(top * window.ZOOM - ($(window).height() / 2));
-			
-			
+			const viewPoint = getSceneViewPointFromMap(left, top);
+			let pageX = Math.round(viewPoint.x * window.ZOOM - ($(window).width() / 2));
+			let pageY = Math.round(viewPoint.y * window.ZOOM - ($(window).height() / 2));
 			
 			if(!dontscroll){
 				if($("#hide_rightpanel").hasClass("point-right")) {
@@ -1049,7 +1049,7 @@ class Token {
 
 
 	notify(text) {
-		let n = $("<div/>");
+		let n = $("<div class='token-notification'/>");
 		n.html(text);
 		n.css('position', 'absolute');
 		n.css('top', parseInt(this.options.top)); // anything to do with sizeHeight() here?
@@ -3255,6 +3255,7 @@ class Token {
 			 	let ctxImageData;
 				let dragFrameRequest = null;
 				let pendingDragState = null;
+				let dragStartMapPoint = null;
 
 				tok.draggable({
 					iframeFix: false,
@@ -3326,7 +3327,6 @@ class Token {
 							$(".pause_click")?.removeClass("pause_click")
 							delete window.playerTokenAuraIsLight;
 							delete window.dragSelectedTokens;
-							delete window.orig_zoom;
 						}, 200)
 						debounceAudioChecks();							
 					},
@@ -3344,7 +3344,7 @@ class Token {
 							window.oldTokenPosition = {};
 							
 							self.prepareWalkableArea()
-							window.orig_zoom = window.ZOOM;
+							dragStartMapPoint = getSceneMapPointFromPage(event.pageX, event.pageY);
 
 							$(`[data-notatoken][data-id='${self.options.id}']`).toggleClass(['ui-draggable-dragging', 'pause_click'], true);
 
@@ -3481,9 +3481,9 @@ class Token {
 						try {
 							event.stopPropagation();															
 							let zoom = parseFloat(window.ZOOM);
-
-							let tokenX = (ui.position.left - ((zoom - parseFloat(window.orig_zoom)) * parseFloat(self.sizeWidth()) / 2)) / zoom;
-							let tokenY = (ui.position.top - ((zoom - parseFloat(window.orig_zoom)) * parseFloat(self.sizeHeight()) / 2)) / zoom;
+							const mapPoint = getSceneMapPointFromPage(event.pageX, event.pageY);
+							let tokenX = parseFloat(self.orig_left) + mapPoint.x - dragStartMapPoint.x;
+							let tokenY = parseFloat(self.orig_top) + mapPoint.y - dragStartMapPoint.y;
 							let tinyToken = (Math.round(parseFloat(window.TOKEN_OBJECTS[this.dataset.id].options.gridSquares) * 2) / 2 < 1) || window.TOKEN_OBJECTS[this.dataset.id].isAoe();
 
 							if (should_snap_to_grid() && (window.CURRENT_SCENE_DATA.gridType == '2' || window.CURRENT_SCENE_DATA.gridType == '3')) {
@@ -3842,8 +3842,8 @@ class Token {
 		this.walkableArea = {
 			top:  0 - (sizeOnGrid.y * multi),
 			left: 0 - (sizeOnGrid.x * multi),
-			right:  parseInt(window.CURRENT_SCENE_DATA.width) * parseFloat(window.CURRENT_SCENE_DATA.scale_factor) + (sizeOnGrid.x * (multi+lineMulti-1)),  // We need to remove 1 token size because tokens are anchored in the top left
-			bottom: parseInt(window.CURRENT_SCENE_DATA.height) * parseFloat(window.CURRENT_SCENE_DATA.scale_factor) + (sizeOnGrid.y * (multi-1)), // ... same as above
+			right:  parseInt(getSceneMapSize().mapWidth) * parseFloat(window.CURRENT_SCENE_DATA.scale_factor) + (sizeOnGrid.x * (multi+lineMulti-1)),  // We need to remove 1 token size because tokens are anchored in the top left
+			bottom: parseInt(getSceneMapSize().mapHeight) * parseFloat(window.CURRENT_SCENE_DATA.scale_factor) + (sizeOnGrid.y * (multi-1)), // ... same as above
 		};	
 		if(this.isLineAoe()){
 			this.walkableArea.left -= window.CURRENT_SCENE_DATA.hpps/2;
@@ -3968,8 +3968,9 @@ function snap_point_to_grid(mapX, mapY, forceSnap = false, tinyToken = false, to
 function convert_point_from_view_to_map(pageX, pageY, forceNoSnap = false) {
 	// adjust for map zoom
 
-	let mapX = ((pageX - window.VTTMargin) * (1.0 / window.ZOOM));
-	let mapY = ((pageY - window.VTTMargin) * (1.0 / window.ZOOM));
+	const mapPoint = getSceneMapPointFromPage(pageX, pageY);
+	let mapX = mapPoint.x;
+	let mapY = mapPoint.y;
 	if (forceNoSnap === true) {
 		return { x: mapX, y: mapY };
 	}
@@ -3982,9 +3983,11 @@ function convert_point_from_view_to_map(pageX, pageY, forceNoSnap = false) {
 }
 
 function convert_point_from_map_to_view(mapX, mapY) {
-	let pageX = mapX / (1 / window.ZOOM) + window.VTTMargin;
-	let pageY = mapY / (1 / window.ZOOM) + window.VTTMargin;
-	return { x: pageX, y: pageY };
+	const viewPoint = getSceneViewPointFromMap(mapX, mapY);
+	return {
+		x: viewPoint.x * window.ZOOM + window.VTTMargin,
+		y: viewPoint.y * window.ZOOM + window.VTTMargin
+	};
 }
 function create_update_token(options, save = true) {
   noisy_log("create_update_token");
@@ -5033,6 +5036,7 @@ function rotate_selected_tokens(newRotation, persist = false) {
 	}
 }
 
+let groupRotateOrigin;
 
 const debounceDrawSelectedToken = mydebounce(() => {
 		do_draw_selected_token_bounding_box();
@@ -5052,9 +5056,13 @@ function grouprotate_create() {
 		const selectedGroupToken = token.options.groupId && $(`.tokenselected[data-group-id="${token.options.groupId}"]:not(.ui-draggable-disabled)`).length > 0
 		return !token.isPlayerLocked() && !token.isDMLocked() || selectedGroupToken
 	}
-	let furthest_coord = {}
 	$('.tokenselected').filter(rotate_eligible).wrap(`<div class="grouprotate"></div>`);
 	const groupRotate = $('.grouprotate');
+	groupRotate.css({
+		position: 'absolute',
+		left: 0,
+		top: 0
+	});
 	groupRotate.find('.declutterToken').removeClass('declutterToken');
 	const hiddenTokens = groupRotate.find('.tokenselected[style*=" display: none;"]');
 	// set hidden tokens to visibility hidden instead of display none so that we can calculate position if needed
@@ -5067,70 +5075,62 @@ function grouprotate_create() {
 		if ((token.isPlayerLocked() || token.isDMLocked()) && !selectedGroupToken) return;
 
 		$(`#scene_map_container .token[data-id='${id}'], [data-darkness='darkness_${id.replaceAll("/", "")}']`).remove();
-		let sceneToken = $(`div.token[data-id='${id}']`)
-
-
-		let tokenImageClientPosition = $(`div.token[data-id='${id}']>.token-image`)[0].getBoundingClientRect();
-		let tokenImagePosition = $(`div.token[data-id='${id}']>.token-image`).position();
-		let tokenImageWidth = (tokenImageClientPosition.width) / (window.ZOOM);
-		let tokenImageHeight = (tokenImageClientPosition.height) / (window.ZOOM);
-		let tokenTop = (sceneToken.position().top + tokenImagePosition.top) / (window.ZOOM);
-		let tokenBottom = tokenTop + tokenImageHeight;
-		let tokenLeft = (sceneToken.position().left  + tokenImagePosition.left) / (window.ZOOM);
-		let tokenRight = tokenLeft + tokenImageWidth;
-		
-		furthest_coord.top  = (furthest_coord.top  == undefined) ? tokenTop : Math.min(furthest_coord.top, tokenTop)
-		furthest_coord.left  = (furthest_coord.left  == undefined) ? tokenLeft : Math.min(furthest_coord.left, tokenLeft)
-
-		furthest_coord.right  = (furthest_coord.right  == undefined) ? tokenRight : Math.max(furthest_coord.right, tokenRight)
-		furthest_coord.bottom  = (furthest_coord.bottom  == undefined) ? tokenBottom : Math.max(furthest_coord.bottom , tokenBottom)
 	});
 
-	let centerPointRotateOrigin;
-	if(window.CURRENTLY_SELECTED_TOKENS.length == 1 && window.TOKEN_OBJECTS[window.CURRENTLY_SELECTED_TOKENS[0]].isAoe()){
-		let id = window.CURRENTLY_SELECTED_TOKENS[0];
-		let rayAngle = 90;
-		let ray = new Ray({x: (furthest_coord.left + furthest_coord.right)/2, y: (furthest_coord.top + furthest_coord.bottom)/2}, degreeToRadian(parseFloat($(`div.token[data-id='${id}']`).css('--token-rotation')) % 360 - rayAngle));	
-		let dir = ray.dir;
-		let tokenWidth = window.TOKEN_OBJECTS[id].sizeWidth();
-		let tokenHeight = window.TOKEN_OBJECTS[id].sizeHeight();
-		let widthAdded = tokenHeight;
-		
-		centerPointRotateOrigin = { x: (furthest_coord.left + furthest_coord.right)/2 + (widthAdded*dir.x/2),
-					    y: (furthest_coord.top + furthest_coord.bottom)/2 + (widthAdded*dir.y/2) };
+	let groupBounds;
+	forSelTokens((token) => {
+		const selectedGroupToken = token.options.groupId && $(`.tokenselected[data-group-id="${token.options.groupId}"]:not(.ui-draggable-disabled)`).length > 0
+		if ((token.isPlayerLocked() || token.isDMLocked()) && !selectedGroupToken) return;
 
+		const bounds = getTokenMapBounds(token);
+		if (!groupBounds) {
+			groupBounds = {...bounds};
+			return;
+		}
+		groupBounds.left = Math.min(groupBounds.left, bounds.left);
+		groupBounds.top = Math.min(groupBounds.top, bounds.top);
+		groupBounds.right = Math.max(groupBounds.right, bounds.right);
+		groupBounds.bottom = Math.max(groupBounds.bottom, bounds.bottom);
+	});
 
+	const groupCenter = {
+		x: (groupBounds.left + groupBounds.right) / 2,
+		y: (groupBounds.top + groupBounds.bottom) / 2
+	};
+	if (window.CURRENTLY_SELECTED_TOKENS.length == 1 && window.TOKEN_OBJECTS[window.CURRENTLY_SELECTED_TOKENS[0]].isAoe()) {
+		groupRotateOrigin = getOrigin(window.TOKEN_OBJECTS[window.CURRENTLY_SELECTED_TOKENS[0]]);
 	} else {
-		centerPointRotateOrigin = { x: (furthest_coord.left + furthest_coord.right)/2,
-					    y: (furthest_coord.top + furthest_coord.bottom)/2 };
+		groupRotateOrigin = groupCenter;
 	}
-	$('.grouprotate').css('transform-origin', `${centerPointRotateOrigin.x}px ${centerPointRotateOrigin.y}px` )
-	return centerPointRotateOrigin;
+	groupRotate.css('transform-origin', `${groupRotateOrigin.x}px ${groupRotateOrigin.y}px`);
+	return groupRotateOrigin;
 }
 function grouprotate_rotate(angle) {
 	$(`.grouprotate`).css({
 		'rotate': `${angle}deg`		
 	});
 }
-function grouprotate_commit(angle) {
+function grouprotate_commit(angle, centerPointRotateOrigin = groupRotateOrigin) {
 	forSelTokens((token, id) => {
 		const selectedGroupToken = token.options.groupId && $(`.tokenselected[data-group-id="${token.options.groupId}"]:not(.ui-draggable-disabled)`).length > 0
 		if ((token.isPlayerLocked() || token.isDMLocked()) && !selectedGroupToken) return;
-		let sceneToken = $(`#tokens .token[data-id='${id}']`)
+		const currentRotation = parseFloat($(`#tokens .token[data-id='${id}']`).css('--token-rotation')) || 0;
+		const tokenCenter = {
+			x: parseFloat(token.options.left) + token.sizeWidth() / 2,
+			y: parseFloat(token.options.top) + token.sizeHeight() / 2
+		};
+		const radians = angle * Math.PI / 180;
+		const deltaX = tokenCenter.x - centerPointRotateOrigin.x;
+		const deltaY = tokenCenter.y - centerPointRotateOrigin.y;
+		const rotatedCenterX = centerPointRotateOrigin.x + deltaX * Math.cos(radians) - deltaY * Math.sin(radians);
+		const rotatedCenterY = centerPointRotateOrigin.y + deltaX * Math.sin(radians) + deltaY * Math.cos(radians);
 
-		token.options.rotation = angle + parseFloat(sceneToken.css('--token-rotation'))
-		if (window.CURRENTLY_SELECTED_TOKENS.length > 1 || !token.isAoe()){
-			sceneToken.css('rotate', `-${angle%360}deg`);
-			currentplace = sceneToken.offset();
-		} else {	
-			sceneToken.css('rotate',`-${(angle+parseFloat(sceneToken.css('--token-rotation')))%360}deg`);
-			currentplace = sceneToken.find('.token-image').offset();
-		}
-		newCoords = convert_point_from_view_to_map(currentplace.left, currentplace.top, true)
-		token.options.left = `${newCoords.x}px`;
-		token.options.top = `${newCoords.y}px`;
+		token.options.rotation = angle + currentRotation;
+		token.options.left = `${rotatedCenterX - token.sizeWidth() / 2}px`;
+		token.options.top = `${rotatedCenterY - token.sizeHeight() / 2}px`;
 	});
 	$(`.grouprotate`).remove();
+	groupRotateOrigin = undefined;
 	//not sure why it re-sets selected to true here (should already be true?)
 	forSelTokens((token) => ((token.selected = true) && token.place_sync_persist(0)));
 	setTimeout(function(){
@@ -5199,16 +5199,18 @@ async function do_draw_selected_token_bounding_box() {
 				sceneToken.toggleClass('token-small-drag-target', token.options.size * window.ZOOM < 6);
 				
 
-				const tokenPosition = sceneToken.position();
 				const tokenImage = $(`div.token[data-id='${id}']>.token-image`);
-				let tokenImageClientPosition = tokenImage[0].getBoundingClientRect();
-				let tokenImagePosition = tokenImage.position();
-				let tokenImageWidth = (tokenImageClientPosition.width) / (window.ZOOM);
-				let tokenImageHeight = (tokenImageClientPosition.height) / (window.ZOOM);
-				let tokenTop = (tokenPosition.top + tokenImagePosition.top) / (window.ZOOM);
-				let tokenBottom = tokenTop + tokenImageHeight;
-				let tokenLeft = (tokenPosition.left  + tokenImagePosition.left) / (window.ZOOM);
-				let tokenRight = tokenLeft + tokenImageWidth;
+				const tokenImageBounds = tokenImage[0].getBoundingClientRect();
+				const tokenImageMapCorners = [
+					[tokenImageBounds.left, tokenImageBounds.top],
+					[tokenImageBounds.right, tokenImageBounds.top],
+					[tokenImageBounds.left, tokenImageBounds.bottom],
+					[tokenImageBounds.right, tokenImageBounds.bottom]
+				].map(([x, y]) => getSceneMapPointFromPage(x + window.scrollX, y + window.scrollY));
+				let tokenTop = Math.min(...tokenImageMapCorners.map(point => point.y));
+				let tokenBottom = Math.max(...tokenImageMapCorners.map(point => point.y));
+				let tokenLeft = Math.min(...tokenImageMapCorners.map(point => point.x));
+				let tokenRight = Math.max(...tokenImageMapCorners.map(point => point.x));
 				if (top == undefined) {
 					top = tokenTop;
 				} else {
@@ -5271,10 +5273,8 @@ function install_map_dragger(element, callbacks) {
 		}
 	};
 	function toMap(e) {
-		const mapRect = document.getElementById('VTT').getBoundingClientRect();
-		const x = (e.clientX - mapRect.left) / window.ZOOM;
-		const y = (e.clientY - mapRect.top) / window.ZOOM;
-		return [x, y];
+		const mapPoint = getSceneMapPointFromPage(e.clientX + window.scrollX, e.clientY + window.scrollY);
+		return [mapPoint.x, mapPoint.y];
 	}
 	function down(e) {
 		if (e.button !== dragger.button) return;

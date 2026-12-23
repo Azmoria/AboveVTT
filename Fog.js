@@ -104,7 +104,7 @@ async function create_walls_from_mask_file(file, alphaThreshold = 64) {
 		source.onerror = reject;
 		source.src = imageUrl;
 	});
-	const {sceneWidth, sceneHeight} = getSceneMapSize();
+	const {mapWidth: sceneWidth, mapHeight: sceneHeight} = getSceneMapSize();
 	if (!sceneWidth || !sceneHeight) return;
 	const sampleSize = 1;
 	const columns = Math.ceil(sceneWidth/sampleSize);
@@ -384,7 +384,7 @@ async function create_walls_from_mask_file(file, alphaThreshold = 64) {
 }
 
 function create_walls_from_trace(points) {
-	const {sceneWidth, sceneHeight} = getSceneMapSize();
+	const {mapWidth: sceneWidth, mapHeight: sceneHeight} = getSceneMapSize();
 	if (!sceneWidth || !sceneHeight || !Array.isArray(points)) return [];
 
 	const sceneScale = window.CURRENT_SCENE_DATA.scale_factor || 1;
@@ -484,12 +484,92 @@ function roundRect(ctx, x, y, width, height, radius, fill, stroke) {
 	}
 }
 /**
-* @returns {{sceneHeight: number, sceneWidth: number}}
+* @returns {{sceneHeight: number, sceneWidth: number, mapHeight: number, mapWidth: number}}
 */
 function getSceneMapSize() {
 	if(window.CURRENT_SCENE_DATA?.width === undefined)
-		return {sceneWidth: 0, sceneHeight: 0}
-	return {sceneWidth: window.CURRENT_SCENE_DATA.width, sceneHeight: window.CURRENT_SCENE_DATA.height }
+		return {sceneWidth: 0, sceneHeight: 0, mapWidth: 0, mapHeight: 0}
+	const mapWidth = window.CURRENT_SCENE_DATA.width;
+	const mapHeight = window.CURRENT_SCENE_DATA.height;
+	const rotation = ((Number(window.CURRENT_SCENE_DATA.rotation) || 0) % 360 + 360) % 360;
+	const isQuarterTurn = rotation === 90 || rotation === 270;
+	return {
+		sceneWidth: isQuarterTurn ? mapHeight : mapWidth,
+		sceneHeight: isQuarterTurn ? mapWidth : mapHeight,
+		mapWidth,
+		mapHeight
+	};
+}
+
+function getSceneRotation() {
+	const rotation = ((Number(window.CURRENT_SCENE_DATA?.rotation) || 0) % 360 + 360) % 360;
+	return [0, 90, 180, 270].includes(rotation) ? rotation : 0;
+}
+
+function getSceneMapPointFromView(x, y) {
+	const {mapWidth, mapHeight} = getSceneMapSize();
+	const sceneScale = Number(window.CURRENT_SCENE_DATA?.scale_factor) || 1;
+	const width = mapWidth * sceneScale;
+	const height = mapHeight * sceneScale;
+	switch (getSceneRotation()) {
+		case 90: return {x: y, y: height - x};
+		case 180: return {x: width - x, y: height - y};
+		case 270: return {x: width - y, y: x};
+		default: return {x, y};
+	}
+}
+
+function getSceneViewPointFromMap(x, y) {
+	const {mapWidth, mapHeight} = getSceneMapSize();
+	const sceneScale = Number(window.CURRENT_SCENE_DATA?.scale_factor) || 1;
+	const width = mapWidth * sceneScale;
+	const height = mapHeight * sceneScale;
+	switch (getSceneRotation()) {
+		case 90: return {x: height - y, y: x};
+		case 180: return {x: width - x, y: height - y};
+		case 270: return {x: y, y: width - x};
+		default: return {x, y};
+	}
+}
+
+function getSceneMapVectorFromView(x, y) {
+	switch (getSceneRotation()) {
+		case 90: return {x: y, y: -x};
+		case 180: return {x: -x, y: -y};
+		case 270: return {x: -y, y: x};
+		default: return {x, y};
+	}
+}
+
+function getSceneMapPointFromPage(pageX, pageY) {
+	const viewPoint = {
+		x: (pageX - window.VTTMargin) / window.ZOOM,
+		y: (pageY - window.VTTMargin) / window.ZOOM
+	};
+	return getSceneMapPointFromView(viewPoint.x, viewPoint.y);
+}
+
+function updateSceneRotationTransform() {
+	const rotation = getSceneRotation();
+	const {mapWidth, mapHeight} = getSceneMapSize();
+	const sceneScale = Number(window.CURRENT_SCENE_DATA?.scale_factor) || 1;
+	const width = mapWidth * sceneScale;
+	const height = mapHeight * sceneScale;
+	$('#VTT').css('--scene-counter-rotation', `${-rotation}deg`);
+	$('#rotDragbox .grabber-icon-inner').attr('transform', `rotate(${-rotation})`);
+	if (!width || !height) return;
+	const transforms = {
+		0: '',
+		90: ` rotate(90deg) translateY(-${height}px)`,
+		180: ` rotate(180deg) translate(-${width}px, -${height}px)`,
+		270: ` rotate(270deg) translateX(-${width}px)`
+	};
+	$('#VTT').css({
+		width,
+		height,
+		'transform-origin': 'top left',
+		transform: `scale(var(--window-zoom))${transforms[rotation]}`
+	});
 }
 /**
  * Class to manage measure waypoints
@@ -712,7 +792,7 @@ class WaypointManagerClass {
 			let cumulativeDistance = 0;
 			this.numberOfDiagonals = 0;
 			let elementsToDraw = "";
-			const [sceneWidth, sceneHeight] = [sceneMapSize.sceneWidth, sceneMapSize.sceneHeight];
+			const [sceneWidth, sceneHeight] = [sceneMapSize.mapWidth, sceneMapSize.mapHeight];
 			const bobbles = $(`<svg viewbox='0 0 ${sceneWidth} ${sceneHeight}' width='${sceneWidth}' height='${sceneHeight}' class='ruler-svg-bobbles' style='top:0px; left:0px;'></svg>`);
 			const lines = $(`<svg viewbox='0 0 ${sceneWidth} ${sceneHeight}' width='${sceneWidth}' height='${sceneHeight}' class='ruler-svg-line' style='top:0px; left:0px;'></svg>`);
 
@@ -1768,17 +1848,28 @@ function draw_select_box(x0, y0, w, h, inside=false, selbox=false, group=false, 
 	document.getElementById('selbox-rect')?.setAttribute('visibility', selbox ? 'visible' : 'hidden');
 	//$("#dragbox").css("mix-blend-mode", selbox ? "" : "difference"); //helps with visibility
 	if(selbox) {
+		const viewCorners = [
+			getSceneViewPointFromMap(x0, y0),
+			getSceneViewPointFromMap(x0 + w, y0),
+			getSceneViewPointFromMap(x0, y0 + h),
+			getSceneViewPointFromMap(x0 + w, y0 + h)
+		];
+		const viewTop = Math.min(...viewCorners.map(point => point.y));
+		const viewLeft = Math.min(...viewCorners.map(point => point.x));
+		const viewRight = Math.max(...viewCorners.map(point => point.x));
+		const groupGrabber = getSceneMapPointFromView(viewRight, viewTop);
+		const tokenGrabber = getSceneMapPointFromView((viewLeft + viewRight) / 2, viewTop);
 		if(group || aoeRotate) {
 			const aoeSvg = document.getElementById('aoeRotateSvg');
 			const regSvg = document.getElementById('groupRotateSvg');
-			rg2.setAttribute('transform', `translate(${(x0+w) / sf}, ${y0 / sf})`);
+			rg2.setAttribute('transform', `translate(${groupGrabber.x / sf}, ${groupGrabber.y / sf})`);
 			rg2.setAttribute('visibility','visible');
 			aoeSvg.setAttribute('visibility', aoeRotate ? 'visible' : 'hidden');
 			regSvg.setAttribute('visibility', !aoeRotate ? 'visible' : 'hidden');
 		} else {
 			rg2.setAttribute('visibility','hidden');
 		}
-		rg1.setAttribute('transform', `translate(${(x0+w/2) / sf}, ${y0 / sf})`);
+		rg1.setAttribute('transform', `translate(${tokenGrabber.x / sf}, ${tokenGrabber.y / sf})`);
 		rg1.setAttribute('visibility','visible');			    
 	} else {
 		rg1.setAttribute('visibility','hidden');
@@ -1864,6 +1955,7 @@ function reset_canvas(apply_zoom=true) {
 		delete window.LOADING;
 		return false;
 	}
+	updateSceneRotationTransform();
 	const iconWrapper = $("#youtube_controls_button .ddbc-tab-options__header-heading");
 	if (iconWrapper?.hasClass('ddbc-tab-options__header-heading--is-active') && iconWrapper?.css('visibility') !== 'hidden') {
 		$('#scene_map_container canvas, #capture_mouse').css('pointer-events', 'none');
@@ -2650,7 +2742,7 @@ function redraw_drawn_light(darknessMoved = false){
 
 function setVisionLightOffscreenCanvas(){
 	//To Do: look at zeroing these out when no bucket fills, vision are present in scene to save memory
-	const {sceneWidth, sceneHeight} = getSceneMapSize()
+	const {mapWidth: sceneWidth, mapHeight: sceneHeight} = getSceneMapSize();
 	const isLinuxBlink = /Linux/.test(navigator.userAgent) && (Boolean(window.chrome) || /Chrome|Chromium/.test(navigator.userAgent));
 	function create_or_set_offscreen_canvas(name, ctx = true, readFrequently = false){
 		if(name==undefined)
@@ -3203,7 +3295,7 @@ function redraw_light_walls(options = {clearCanvas: true, editingWallPoints: fal
 	else{
 		$('#walls_layer').css('display', 'none');
 	}
-	const { sceneWidth, sceneHeight } = getSceneMapSize();
+	const {mapWidth: sceneWidth, mapHeight: sceneHeight} = getSceneMapSize();
 
 	if(displayWalls == true || clearCanvas)
 		ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -4043,8 +4135,9 @@ function get_event_cursor_position(event, preventSnap = false) {
     };
 
     // Convert to local coordinates
-    let pointX = Math.round(((eventLocation.pageX - window.VTTMargin) * (1.0 / window.ZOOM)));
-    let pointY = Math.round(((eventLocation.pageY - window.VTTMargin) * (1.0 / window.ZOOM)));
+	const mapPoint = getSceneMapPointFromPage(eventLocation.pageX, eventLocation.pageY);
+    let pointX = Math.round(mapPoint.x);
+    let pointY = Math.round(mapPoint.y);
 
 
     // Apply snapping if enabled
@@ -4134,12 +4227,6 @@ function drawing_mousedown(e) {
 		clear_temp_canvas()
 		WaypointManager.resetDefaultDrawStyle()
 		WaypointManager.clearWaypoints(false)
-	}
-	const mousePosition = {
-		clientX: (e.touches) ? e.touches[0].clientX : e.clientX,
-		pageX: (e.touches) ? e.touches[0].pageX : e.pageX,
-		clientY: (e.touches) ? e.touches[0].clientY : e.clientY,
-		pageY: (e.touches) ? e.touches[0].pageY : e.pageY
 	}
 	// always draw unbaked drawings to the temp overlay
 	let canvas = document.getElementById("temp_overlay");
@@ -4448,8 +4535,8 @@ function drawing_mousedown(e) {
 		
 	}
 	else if (window.DRAWFUNCTION === "draw_text"){
-		window.BEGIN_MOUSEX = mousePosition.clientX;
-		window.BEGIN_MOUSEY = mousePosition.clientY;
+		window.BEGIN_MOUSEX = pointX;
+		window.BEGIN_MOUSEY = pointY;
 		window.MOUSEDOWN = true;
 		window.MOUSEMOVEWAIT = false;
 	}
@@ -4527,12 +4614,6 @@ function drawing_mousemove(e) {
 		window.MOUSEMOVEWAIT = false;
 	}, mouseMoveFps);
 
-	const mousePosition = {
-		clientX: (e.touches) ? e.touches[0].clientX : e.clientX,
-		pageX: (e.touches) ? e.touches[0].pageX : e.pageX,
-		clientY: (e.touches) ? e.touches[0].clientY : e.clientY,
-		pageY: (e.touches) ? e.touches[0].pageY : e.pageY
-	}
 	if(!window.temp_context){
 		window.temp_canvas = document.getElementById("temp_overlay");;
 		window.temp_context = window.temp_canvas.getContext("2d");
@@ -4563,10 +4644,10 @@ function drawing_mousemove(e) {
 			if(window.DRAWFUNCTION == "draw_text")
 			{	
 				drawRect(window.temp_context,
-					Math.round(((window.BEGIN_MOUSEX - window.VTTMargin + window.scrollX))) * (1.0 / window.ZOOM),
-					Math.round(((window.BEGIN_MOUSEY - window.VTTMargin + window.scrollY))) * (1.0 / window.ZOOM),
-					((mousePosition.clientX - window.VTTMargin + window.scrollX) * (1.0 / window.ZOOM)) - ((window.BEGIN_MOUSEX - window.VTTMargin + window.scrollX) * (1.0 / window.ZOOM)),
-					((mousePosition.clientY - window.VTTMargin + window.scrollY) * (1.0 / window.ZOOM)) - ((window.BEGIN_MOUSEY - window.VTTMargin + window.scrollY) * (1.0 / window.ZOOM)),
+					window.BEGIN_MOUSEX,
+					window.BEGIN_MOUSEY,
+					width,
+					height,
 					window.DRAWCOLOR,
 					isFilled,
 					window.LINEWIDTH);
@@ -4962,12 +5043,6 @@ function drawing_mouseup(e) {
 		return;
 	}
 
-	const mousePosition = {
-		clientX: (e.touches) ? ((e.touches[0]) ? e.touches[0].clientX : e.changedTouches[0].clientX) : e.clientX,
-		pageX: (e.touches) ? ((e.touches[0]) ? e.touches[0].pageX : e.changedTouches[0].pageX) : e.pageX,
-		clientY: (e.touches) ? ((e.touches[0]) ? e.touches[0].clientY : e.changedTouches[0].clientY) : e.clientY,
-		pageY: (e.touches) ? ((e.touches[0]) ? e.touches[0].pageY : e.changedTouches[0].pageY) : e.pageY,
-	}
 	let [mouseX, mouseY] = get_event_cursor_position(e)
 	if (window.DRAWFUNCTION === 'wall-trace' && window.SNAP_WALLS) {
 		const firstPoint = window.BRUSHPOINTS?.[0];
@@ -5803,10 +5878,15 @@ function drawing_mouseup(e) {
 	}
 	else if (window.DRAWFUNCTION === "draw_text"){
 		data[0] = "text";
-		const textWidth = mousePosition.clientX - window.BEGIN_MOUSEX
-		const textHeight = mousePosition.clientY - window.BEGIN_MOUSEY
-		data[5] = textWidth
-		data[6] = textHeight
+		const viewStart = getSceneViewPointFromMap(window.BEGIN_MOUSEX, window.BEGIN_MOUSEY);
+		const viewEnd = getSceneViewPointFromMap(mouseX, mouseY);
+		const viewLeft = Math.min(viewStart.x, viewEnd.x);
+		const viewTop = Math.min(viewStart.y, viewEnd.y);
+		const textTopLeft = getSceneMapPointFromView(viewLeft, viewTop);
+		data[3] = textTopLeft.x;
+		data[4] = textTopLeft.y;
+		data[5] = Math.abs(viewEnd.x - viewStart.x);
+		data[6] = Math.abs(viewEnd.y - viewStart.y);
 		add_text_drawing_input(data);
 	}
 	else if (window.DRAWFUNCTION == "hide" || window.DRAWFUNCTION == "reveal"){
@@ -5828,8 +5908,12 @@ function drawing_mouseup(e) {
 				console.log("ERROR IMAGE BOUNDING RECT FOR", id, curr);
 				continue;
 			}
-			const CX = ((parseInt(tokenImageRect.left) + parseInt(tokenImageRect.right))/2 + window.scrollX - window.VTTMargin) / window.ZOOM;			
-			const CY = ((parseInt(tokenImageRect.top) + parseInt(tokenImageRect.bottom))/2 + window.scrollY - window.VTTMargin) / window.ZOOM;
+			const tokenCenter = getSceneMapPointFromPage(
+				(tokenImageRect.left + tokenImageRect.right) / 2 + window.scrollX,
+				(tokenImageRect.top + tokenImageRect.bottom) / 2 + window.scrollY
+			);
+			const CX = tokenCenter.x;
+			const CY = tokenCenter.y;
 			const isCircle = curr.options.tokenStyleSelect == 'circle'
 			const size = curr.options.size * ((isCircle || curr.options.tokenStyleSelect == 'square' || $("#tokens>div[data-id='" + id + "']").hasClass("isAoe")) ? (curr.options.imageSize || 1) : 1);
 			const R = (isCircle ? 0 : curr.options.rotation) || 0;
@@ -5848,12 +5932,7 @@ function drawing_mouseup(e) {
 }
 
 function drawing_contextmenu(e) {
-	const mousePosition = {
-		clientX: (e.touches) ? e.touches[0].clientX : e.clientX,
-		pageX: (e.touches) ? e.touches[0].pageX : e.pageX,
-		clientY: (e.touches) ? e.touches[0].clientY : e.clientY,
-		pageY: (e.touches) ? e.touches[0].pageY : e.pageY
-	}
+	const [mouseX, mouseY] = get_event_cursor_position(e, true);
 	if (window.DRAWSHAPE === "polygon") {
 		window.BEGIN_MOUSEX.pop();
 		window.BEGIN_MOUSEY.pop();
@@ -5870,8 +5949,8 @@ function drawing_contextmenu(e) {
 				window.DRAWCOLOR,
 				window.DRAWTYPE === "fill" || window.DRAWTYPE === "light",
 				1,
-				Math.round(((mousePosition.pageX - window.VTTMargin) * (1.0 / window.ZOOM))),
-				Math.round(((mousePosition.pageY - window.VTTMargin) * (1.0 / window.ZOOM)))
+				mouseX,
+				mouseY
 			);
 		}
 		else{
@@ -5910,8 +5989,8 @@ function drawing_contextmenu(e) {
 				window.DRAWCOLOR,
 				window.DRAWTYPE === "fill" || window.DRAWTYPE === "light",
 				1,
-				Math.round(((mousePosition.pageX - window.VTTMargin) * (1.0 / window.ZOOM))),
-				Math.round(((mousePosition.pageY - window.VTTMargin) * (1.0 / window.ZOOM)))
+				mouseX,
+				mouseY
 			);
 		}
 		else{
@@ -5934,8 +6013,8 @@ function drawing_contextmenu(e) {
 				),
 				window.DRAWCOLOR,
 				window.LINEWIDTH,
-				Math.round(((mousePosition.pageX - window.VTTMargin) * (1.0 / window.ZOOM))),
-				Math.round(((mousePosition.pageY - window.VTTMargin) * (1.0 / window.ZOOM)))
+				mouseX,
+				mouseY
 			);
 		}
 		else{
@@ -9273,8 +9352,7 @@ function clip_circle_with_polygon(ctx, x, y, radius, color, polygon, tokenOption
 function redraw_light(darknessMoved = false, limitActiveRays = 0) {
 	if(window.LOADING)
 		return;
-	const canvasWidth = getSceneMapSize().sceneWidth;
-	const canvasHeight = getSceneMapSize().sceneHeight;
+	const {mapWidth: canvasWidth, mapHeight: canvasHeight} = getSceneMapSize();
     if(window.rayContext == undefined){
 		window.rayCanvas = document.getElementById('raycastingCanvas');
 		window.rayContext = window.rayCanvas.getContext('2d');
@@ -9922,7 +10000,7 @@ function draw_darkness_aoe_to_canvas(ctx){
 	draw_aoe_to_canvas(darknessAoes, ctx, true);
 	ctx.restore();
 }
-function clipped_light(auraId, maskPolygon, playerTokenId, canvasWidth = getSceneMapSize().sceneWidth, canvasHeight = getSceneMapSize().sceneHeight, darknessBoundarys = getDarknessBoundarys(), numberOfSharedVisionTokens = 0, tokenWalls = getVisionBlockingTokenWalls()){
+function clipped_light(auraId, maskPolygon, playerTokenId, canvasWidth = getSceneMapSize().mapWidth, canvasHeight = getSceneMapSize().mapHeight, darknessBoundarys = getDarknessBoundarys(), numberOfSharedVisionTokens = 0, tokenWalls = getVisionBlockingTokenWalls()){
 	let visionColor = `rgba(0,0,0,0)`;
 	let visionRange = 0;
 	let devilsightColor = `rgba(0,0,0,0)`;

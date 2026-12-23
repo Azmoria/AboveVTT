@@ -380,30 +380,48 @@ const throttleMoveRequest = throttle(() => {
 
 //setTimeout so we can be sure diagonal key combos are pressed or not.
 function moveKeyWatch() {
+    let viewX = 0;
+    let viewY = 0;
     if (arrowKeysHeld[0] && arrowKeysHeld[2]) {
+        viewX = -1;
+        viewY = -1;
+    } else if (arrowKeysHeld[0] && arrowKeysHeld[3]) {
+        viewX = 1;
+        viewY = -1;
+    } else if (arrowKeysHeld[1] && arrowKeysHeld[2]) {
+        viewX = -1;
+        viewY = 1;
+    } else if (arrowKeysHeld[1] && arrowKeysHeld[3]) {
+        viewX = 1;
+        viewY = 1;
+    } else if (arrowKeysHeld[0]) {
+        viewY = -1;
+    } else if (arrowKeysHeld[1]) {
+        viewY = 1;
+    } else if (arrowKeysHeld[2]) {
+        viewX = -1;
+    } else if (arrowKeysHeld[3]) {
+        viewX = 1;
+    }
+
+    const mapDirection = getSceneMapVectorFromView(viewX, viewY);
+    if (mapDirection.y < 0 && mapDirection.x < 0) {
         forSelTokens(function(token){token.moveUpLeft()});
-    } 
-    else if (arrowKeysHeld[0] && arrowKeysHeld[3]) {
-       forSelTokens(function(token){token.moveUpRight()});
-    } 
-    else if (arrowKeysHeld[1] && arrowKeysHeld[2]) {
-       forSelTokens(function(token){token.moveDownLeft()});
-    } 
-    else if (arrowKeysHeld[1] && arrowKeysHeld[3]) {
-       forSelTokens(function(token){token.moveDownRight()});
-    } 
-    else if (arrowKeysHeld[0]) {
-       forSelTokens(function(token){token.moveUp()});
-    } 
-    else if (arrowKeysHeld[1]) {
-       forSelTokens(function(token){token.moveDown()});
+    } else if (mapDirection.y < 0 && mapDirection.x > 0) {
+        forSelTokens(function(token){token.moveUpRight()});
+    } else if (mapDirection.y > 0 && mapDirection.x < 0) {
+        forSelTokens(function(token){token.moveDownLeft()});
+    } else if (mapDirection.y > 0 && mapDirection.x > 0) {
+        forSelTokens(function(token){token.moveDownRight()});
+    } else if (mapDirection.y < 0) {
+        forSelTokens(function(token){token.moveUp()});
+    } else if (mapDirection.y > 0) {
+        forSelTokens(function(token){token.moveDown()});
+    } else if (mapDirection.x < 0) {
+        forSelTokens(function(token){token.moveLeft()});
+    } else if (mapDirection.x > 0) {
+        forSelTokens(function(token){token.moveRight()});
     }
-    else if (arrowKeysHeld[2]) {
-      forSelTokens(function(token){token.moveLeft()});
-    }
-    else if (arrowKeysHeld[3]) {
-       forSelTokens(function(token){token.moveRight()});
-    }  
 }
 
 

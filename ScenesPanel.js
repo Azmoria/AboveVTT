@@ -28,7 +28,7 @@ async function get_edit_form_data(){
 	let data = {}
 	let promises = [];
 	
-	$("#edit_scene_form").find("input, button.rc-switch").each(function(index) {	
+	$("#edit_scene_form").find("input, select[name='rotation'], button.rc-switch").each(function(index) {
 		promises.push(new Promise(async (resolve, reject) => {
 			const inputName = $(this).attr('name');
 			if(inputName == undefined)
@@ -1129,6 +1129,7 @@ function edit_scene_dialog(scene_id) {
 	form.append(uuid_hidden);
 
 	form.append(form_row('title', 'Scene Title'))
+
 	const playerMapRow = form_row('player_map', 'Map link', null, true)
 
 
@@ -1185,7 +1186,13 @@ function edit_scene_dialog(scene_id) {
 		)
 	);
 	form.find('#dmMapToggle_row').attr('title', `Enable this if you have a 2nd map that has secrets embedded that you don't want your players to see.`)
-
+	const rotationSelect = $(`<select id="scene_rotation" name="rotation">
+		<option value="0">0°</option>
+		<option value="90">90°</option>
+		<option value="180">180°</option>
+		<option value="270">270°</option>
+	</select>`).val(String(scene.rotation || 0));
+	form.append(form_row('rotation', 'Scene Rotation', rotationSelect));
 	let darknessValue = scene.darkness_filter || 0;
 	let darknessFilterRange = $(`<input name="darkness_filter" class="darkness-filter-range" type="range" value="${darknessValue}" min="0" max="100" step="1"/>`);
 	let darknessNumberInput = $(`<input name='darkness_filter_number' class='styled-number-input' type='number' min='0' max='100' value='${darknessValue}'/>`)
@@ -1436,7 +1443,8 @@ Tbh I feel like these overcomplicate things
 		if (window.CURRENT_SCENE_DATA.id == scene.id) {
 			window.CURRENT_SCENE_DATA.weather = selectedWeather;
 			window.CURRENT_SCENE_DATA.weatherIntensity = intensitySlider.val();
-			set_weather_size(window.CURRENT_SCENE_DATA.width ?? 0, window.CURRENT_SCENE_DATA.height ?? 0);
+			const {mapWidth, mapHeight} = getSceneMapSize();
+			set_weather_size(mapWidth, mapHeight);
 		}
 	});
 
@@ -1506,9 +1514,15 @@ Tbh I feel like these overcomplicate things
 		for (key in formData) {
 			scene[key] = formData[key];
 		}
+		scene.rotation = Number(scene.rotation) || 0;
 		scene['playlist'] = playlistSelect.val();
 		scene['weather'] = weatherSelect.val();
 		scene['weatherIntensity'] = $('#weatherIntensitySlider').val();
+		if (window.CURRENT_SCENE_DATA.id === scene.id) {
+			window.CURRENT_SCENE_DATA.rotation = scene.rotation;
+			await reset_canvas(false);
+			set_default_vttwrapper_size();
+		}
 
 		const isNew = false;
 		window.ScenesHandler.persist_scene(scene_id, isNew);

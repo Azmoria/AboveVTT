@@ -1973,6 +1973,12 @@ div#scene_properties form > div{
     transition: box-shadow 0.5s ease-in-out;
     z-index: 50;
 }
+#VTT .token:not(.isAoe),
+#VTT .door-button,
+#VTT .token-notification {
+    rotate: var(--scene-counter-rotation, 0deg);
+    transform-origin: center;
+}
 [class*='styles_mobileNav']>div>button[class*='styles_navToggle']{
     display: none;
 }
@@ -3973,6 +3979,7 @@ body .tooltip-hover.vehicle-tooltip {
     border:1px solid #000;
     position:absolute;
     z-index:20;
+    rotate: var(--scene-counter-rotation, 0deg);
     transform: scale(calc(2 / var(--window-zoom))) translate(20%, 15%);
     height: 16px;
     font-size: 10px;
@@ -3984,6 +3991,10 @@ body .tooltip-hover.vehicle-tooltip {
     opacity: var(--svg-text-alpha);
 }
 
+#text_div > svg {
+    rotate: var(--scene-counter-rotation, 0deg);
+    transform-origin: top left;
+}
 
 .ruler-svg-line,
 .ruler-svg-bobbles{
@@ -7050,6 +7061,7 @@ button.avtt-roll-formula-button {
 #VTT{
     z-index:2;
     transform: scale(var(--window-zoom));
+    transform-origin: top left;
 }
 
 .ability-block {

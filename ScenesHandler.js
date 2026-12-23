@@ -37,6 +37,7 @@ class ScenesHandler { // ONLY THE DM USES THIS OBJECT
 
 			window.CURRENT_SCENE_DATA.grid_subdivided = "0";
 			$("#VTT").css("--scene-scale", window.CURRENT_SCENE_DATA.scale_factor)
+			const sceneScale = Number(window.CURRENT_SCENE_DATA.scale_factor) || 1;
 			let aligner1 = $("<canvas id='aligner1'/>");
 			aligner1.width(59);
 			aligner1.height(59);
@@ -45,6 +46,7 @@ class ScenesHandler { // ONLY THE DM USES THIS OBJECT
 			aligner1.css("top", `${Math.floor($("#scene_map").height() / 60) / 2 * 60 - 29}px`);
 			aligner1.css("left", `${Math.floor($("#scene_map").width() / 60) / 2 * 60 - 29}px`);
 			aligner1.css("z-index", 40);
+			aligner1.css({"transform": `scale(${sceneScale})`, "transform-origin": "top left"});
 
 			let drawX = function(canvas) {
 
@@ -87,6 +89,7 @@ class ScenesHandler { // ONLY THE DM USES THIS OBJECT
 			
 			
 			aligner2.css("z-index", 40);
+			aligner2.css({"transform": `scale(${sceneScale})`, "transform-origin": "top left"});
 
 			let canvas2 = aligner2.get(0);
 			canvas2.width = 59;
@@ -100,8 +103,12 @@ class ScenesHandler { // ONLY THE DM USES THIS OBJECT
 			drawX(canvas2);
 
 
-			let pageX = Math.round(parseInt(aligner1.css('left')) * window.ZOOM - ($(window).width() / 2));
-			let pageY = Math.round(parseInt(aligner1.css('top')) * window.ZOOM - ($(window).height() / 2));
+			const alignerViewPoint = getSceneViewPointFromMap(
+				(parseInt(aligner1.css('left')) + 29) * sceneScale,
+				(parseInt(aligner1.css('top')) + 29) * sceneScale
+			);
+			let pageX = Math.round(alignerViewPoint.x * window.ZOOM - ($(window).width() / 2));
+			let pageY = Math.round(alignerViewPoint.y * window.ZOOM - ($(window).height() / 2));
 			$("html,body").animate({
 				scrollTop: pageY + window.VTTMargin,
 				scrollLeft: pageX + window.VTTMargin
@@ -217,27 +224,31 @@ class ScenesHandler { // ONLY THE DM USES THIS OBJECT
 			aligner2.draggable({
 				stop: regrid,
 				start: function(event) {
-					click2.x = event.clientX;
-					click2.y = event.clientY;
+					const pageMapPoint = getSceneMapPointFromPage(event.pageX, event.pageY);
+					const mapPoint = {x: pageMapPoint.x / sceneScale, y: pageMapPoint.y / sceneScale};
+					click2.x = mapPoint.x;
+					click2.y = mapPoint.y;
 					$("#aligner2").attr('original-top', parseInt($("#aligner2").css("top")));
 					$("#aligner2").attr('original-left', parseInt($("#aligner2").css("left")));
 				},
 				drag: function(event, ui) {
 					clear_grid()
 					
-					let zoom = window.ZOOM;
-
 					let original = ui.originalPosition;
+					const pageMapPoint = getSceneMapPointFromPage(event.pageX, event.pageY);
+					const mapPoint = {x: pageMapPoint.x / sceneScale, y: pageMapPoint.y / sceneScale};
+					const dragX = mapPoint.x - click2.x;
+					const dragY = mapPoint.y - click2.y;
 					ui.position = {
-						left: Math.round((event.clientX - click2.x + original.left) / zoom),
-						top: Math.round((event.clientY - click2.y + original.top) / zoom)
+						left: Math.round(original.left + dragX),
+						top: Math.round(original.top + dragY)
 					};
 
 					if ($('#gridType input:checked').val() != 1) {
 						
 							let left = parseInt($("#aligner1")[0].style.left) + parseInt(event.target.style.top) - parseInt($("#aligner1").css('top'))
 							left = (parseInt(event.target.style.top) - parseInt($("#aligner1").css('top'))) < 25 ? parseInt($("#aligner1").css('left')) + 25 : left
-							let top = (parseInt(event.target.style.top) - parseInt($("#aligner1").css('top'))) < 25 ? parseInt($("#aligner1").css('top')) + 25 : Math.round((event.clientY - click2.y + original.top) / zoom);
+							let top = (parseInt(event.target.style.top) - parseInt($("#aligner1").css('top'))) < 25 ? parseInt($("#aligner1").css('top')) + 25 : Math.round(original.top + dragY);
 					
 							ui.position = {
 								left: left,
@@ -251,12 +262,12 @@ class ScenesHandler { // ONLY THE DM USES THIS OBJECT
 							if(ui.position.top - parseInt($("#aligner1").css('top')) > ui.position.left - parseInt($("#aligner1").css('left'))){
 								left = parseInt($("#aligner1")[0].style.left) + parseInt(event.target.style.top) - parseInt($("#aligner1").css('top'))
 								left = (parseInt(event.target.style.top) - parseInt($("#aligner1").css('top'))) < 25 ? parseInt($("#aligner1").css('left')) + 25 : left
-								top = (parseInt(event.target.style.top) - parseInt($("#aligner1").css('top'))) < 25 ? parseInt($("#aligner1").css('top')) + 25 : Math.round((event.clientY - click2.y + original.top) / zoom);
+								top = (parseInt(event.target.style.top) - parseInt($("#aligner1").css('top'))) < 25 ? parseInt($("#aligner1").css('top')) + 25 : Math.round(original.top + dragY);
 							}
 							else {
 								top = parseInt($("#aligner1")[0].style.top) + parseInt(event.target.style.left) - parseInt($("#aligner1").css('left'))
 								top = (parseInt(event.target.style.left) - parseInt($("#aligner1").css('left'))) < 25 ? parseInt($("#aligner1").css('top')) + 25 : top
-								left = (parseInt(event.target.style.left) - parseInt($("#aligner1").css('left'))) < 25 ? parseInt($("#aligner1").css('left')) + 25 : Math.round((event.clientX - click2.x + original.left) / zoom);						
+								left = (parseInt(event.target.style.left) - parseInt($("#aligner1").css('left'))) < 25 ? parseInt($("#aligner1").css('left')) + 25 : Math.round(original.left + dragX);
 							}
 
 
@@ -282,8 +293,10 @@ class ScenesHandler { // ONLY THE DM USES THIS OBJECT
 			aligner1.draggable({
 				stop: regrid,
 				start: function(event) {
-					click1.x = event.clientX;
-					click1.y = event.clientY;
+					const pageMapPoint = getSceneMapPointFromPage(event.pageX, event.pageY);
+					const mapPoint = {x: pageMapPoint.x / sceneScale, y: pageMapPoint.y / sceneScale};
+					click1.x = mapPoint.x;
+					click1.y = mapPoint.y;
 					$("#aligner1").attr('original-top', parseInt($(event.target).css("top")));
 					$("#aligner1").attr('original-left', parseInt($(event.target).css("left")));
 					$("#aligner2").attr('original-top', parseInt($("#aligner2").css("top")));
@@ -292,12 +305,12 @@ class ScenesHandler { // ONLY THE DM USES THIS OBJECT
 				drag: function(event, ui) {
 					clear_grid()
 
-					let zoom = window.ZOOM;
-
 					let original = ui.originalPosition;
+					const pageMapPoint = getSceneMapPointFromPage(event.pageX, event.pageY);
+					const mapPoint = {x: pageMapPoint.x / sceneScale, y: pageMapPoint.y / sceneScale};
 					ui.position = {
-						left: Math.round((event.clientX - click1.x + original.left) / zoom),
-						top: Math.round((event.clientY - click1.y + original.top) / zoom)
+						left: Math.round(original.left + mapPoint.x - click1.x),
+						top: Math.round(original.top + mapPoint.y - click1.y)
 					};
 
 					

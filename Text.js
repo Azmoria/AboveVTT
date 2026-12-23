@@ -472,7 +472,13 @@ function handle_auto_resize(e){
     editTextID = undefined
 ]) {
     create_text_controller()
-    create_moveable_text_box(x,y,width, height);
+    const viewPoint = getSceneViewPointFromMap(x, y);
+    create_moveable_text_box(
+        window.VTTMargin + viewPoint.x * window.ZOOM - window.scrollX,
+        window.VTTMargin + viewPoint.y * window.ZOOM - window.scrollY,
+        width * window.ZOOM,
+        height * window.ZOOM
+    );
 }
 
 
@@ -486,18 +492,23 @@ function handle_draw_text_submit(event) {
     // no text in box, return early
     if (!textBox.val()) return;
 
-    const height = Math.max(
+    const screenHeight = Math.max(
         parseInt($(textBox).css("height")) * (1.0 / window.ZOOM),
         parseInt($(textBox).css("min-height")) * (1.0 / window.ZOOM)
     );
-    const width = Math.max(
+    const screenWidth = Math.max(
         parseInt($(textBox).css("width")) * (1.0 / window.ZOOM),
         parseInt($(textBox).css("min-width"))  * (1.0 / window.ZOOM)
     );
     // textbox doesn't have left or top so use the wrapper
     // with 25 being the bar height
-    const rectX = Math.round(((parseInt($(textBox).parent().css("left"))-window.VTTMargin+window.scrollX))) * (1.0 / window.ZOOM);
-    const rectY = Math.round(((parseInt($(textBox).parent().css("top"))-window.VTTMargin+window.scrollY)) + 25) * (1.0 / window.ZOOM);
+    const viewLeft = parseInt($(textBox).parent().css("left"));
+    const viewTop = parseInt($(textBox).parent().css("top")) + 25;
+    const mapTopLeft = getSceneMapPointFromPage(viewLeft + window.scrollX, viewTop + window.scrollY);
+    const rectX = mapTopLeft.x;
+    const rectY = mapTopLeft.y;
+    const width = screenWidth;
+    const height = screenHeight;
     const rectColor = $(textBox).css("background-color")
 
     const text = textBox.val();
@@ -721,16 +732,23 @@ function draw_text(
         element.innerHTML += `<tspan x="${x}" y="${font.size+lineNumber*font.size}">${line}</tspan>`;
         document.getElementById("PROCESSING").remove();
 
+        let dragStartMapPoint;
+        let dragStartPosition;
         textSVG.draggable({
             distance: 5,
-            start: function () {
+            start: function (event) {
+                dragStartMapPoint = getSceneMapPointFromPage(event.pageX, event.pageY);
+                dragStartPosition = {
+                    left: parseFloat($(this).css('left')),
+                    top: parseFloat($(this).css('top'))
+                };
                 $("#resizeDragMon, .note:has(iframe) form .mce-container-body, #sheet").append($('<div class="iframeResizeCover"></div>'));
             },
             drag: function(event,ui)
             {
-                ui.position.top = Math.round((ui.position.top - window.VTTMargin) / window.ZOOM );
-                ui.position.left = Math.round((ui.position.left - window.VTTMargin) / window.ZOOM );
-
+                const mapPoint = getSceneMapPointFromPage(event.pageX, event.pageY);
+                ui.position.left = dragStartPosition.left + (mapPoint.x - dragStartMapPoint.x) / adjustScale;
+                ui.position.top = dragStartPosition.top + (mapPoint.y - dragStartMapPoint.y) / adjustScale;
             },  
             stop: function (event, ui) {
                 $('.iframeResizeCover').remove();

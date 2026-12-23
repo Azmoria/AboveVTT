@@ -216,35 +216,38 @@ function restyle_aoe_class(cls, style){
     return cls.replace(/aoe-style-\w+ /gm, style)
 }
 
-function getOrigin(token){
-    let tok = $(`div.token[data-id='${token.options.id}']`);
-    let tokImage = $(`div.token[data-id='${token.options.id}']>.token-image`);
+function getTokenMapBounds(token) {
+    const left = parseFloat(token.options.left);
+    const top = parseFloat(token.options.top);
+    return {
+        left,
+        top,
+        right: left + token.sizeWidth(),
+        bottom: top + token.sizeHeight()
+    };
+}
 
-    let tokenImageClientPosition = tokImage[0].getBoundingClientRect();
-    let tokenImagePosition = tokImage.position();
-    let tokenImageWidth = (tokenImageClientPosition.width) / (window.ZOOM);
-    let tokenImageHeight = (tokenImageClientPosition.height) / (window.ZOOM);
-    let tokenTop = (tok.position().top + tokenImagePosition.top) / (window.ZOOM);
-    let tokenBottom = tokenTop + tokenImageHeight;
-    let tokenLeft = (tok.position().left  + tokenImagePosition.left) / (window.ZOOM);
-    let tokenRight = tokenLeft + tokenImageWidth;
-    
+function getOrigin(token){
+    const bounds = getTokenMapBounds(token);
+    const center = {
+        x: (bounds.left + bounds.right) / 2,
+        y: (bounds.top + bounds.bottom) / 2
+    };
     if(token.options.imgsrc.match(/aoe-shape-cone|aoe-shape-line|aoe-shape-square/gi)){
         let rayAngle = 90;
-        let ray = new Ray({x: (tokenLeft + tokenRight)/2, y: (tokenTop + tokenBottom)/2}, degreeToRadian(parseFloat(tok.css('--token-rotation')) % 360 - rayAngle));   
+        let ray = new Ray(center, degreeToRadian((parseFloat(token.options.rotation) || 0) % 360 - rayAngle));
         let dir = ray.dir;
-        let tokenWidth = token.sizeWidth();
         let tokenHeight = token.sizeHeight();
         let widthAdded = tokenHeight; 
 
     return  {
-                'x': (tokenLeft + tokenRight)/2 + (widthAdded*dir.x/2),
-                'y': (tokenTop + tokenBottom)/2 + (widthAdded*dir.y/2)
+                'x': center.x + (widthAdded*dir.x/2),
+                'y': center.y + (widthAdded*dir.y/2)
             }    
     } 
     return  {
-        'x': (tokenLeft + tokenRight)/2,
-        'y': (tokenTop + tokenBottom)/2
+        'x': center.x,
+        'y': center.y
     }                      
 }
 
